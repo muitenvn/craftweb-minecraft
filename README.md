@@ -35,6 +35,12 @@ Mở trình duyệt tại: `http://localhost:3000`
 npm run demo-server
 ```
 
+## Chạy trực tuyến (GitHub Pages + Bridge Server)
+
+- **Giao diện Web (GitHub Pages — tự động deploy qua GitHub Actions):** `https://muitenvn.github.io/craftweb-minecraft/`
+  - Chế độ **Chơi đơn** chạy ngay trên trình duyệt mà không cần backend.
+  - Vì GitHub Pages chỉ host file tĩnh, để **Chơi mạng (kết nối server Minecraft Java thật)** từ bản GitHub Pages, bạn cần chạy backend Node.js (`server.js`) ở một nơi khác (ví dụ deploy miễn phí bằng **Render** với [render.yaml](render.yaml), **Railway / Fly.io / VPS** với [Dockerfile](Dockerfile), hoặc chạy `npm start` trên máy), rồi dán URL đó (VD: `https://ten-app.onrender.com`) vào ô **Địa chỉ Bridge Server Node.js** trong mục **Chơi mạng**.
+
 ## Lưu ý về tài khoản Crack
 
 - Tài khoản offline/crack **kết nối được** tới các máy chủ Minecraft Java cấu hình `online-mode=false` (server crack, LAN, server riêng tự dựng).

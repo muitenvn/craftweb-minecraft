@@ -1,5 +1,5 @@
 // Voxel World storing 16x16x16 sections with hidden-face culling & smooth vertex ambient occlusion
-import * as THREE from '/vendor/three/three.module.js';
+import * as THREE from '../vendor/three/three.module.js';
 import { getBlockDef } from './blocks.js';
 import { createTextureAtlas, getFaceTileName, getTileUVs } from './textures.js';
 

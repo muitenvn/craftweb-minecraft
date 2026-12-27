@@ -1,5 +1,5 @@
 // CraftWeb — Main Voxel Game Engine + Offline/Cracked Real Server Client
-import * as THREE from '/vendor/three/three.module.js';
+import * as THREE from '../vendor/three/three.module.js';
 import {
   DEFAULT_HOTBAR,
   PLACEABLE_BLOCKS,
@@ -21,7 +21,34 @@ import { sound } from './audio.js';
 const STORAGE_KEYS = {
   username: 'craftweb_username',
   servers: 'craftweb_servers',
+  bridgeUrl: 'craftweb_bridge_url',
 };
+
+const IS_STATIC_PAGES_HOST = /\.github\.io$/i.test(location.hostname);
+
+function normalizeBridgeUrl(raw) {
+  let u = String(raw || '').trim().replace(/\/+$/, '');
+  if (!u) return '';
+  if (!/^https?:\/\//i.test(u)) {
+    u = (u.startsWith('localhost') || u.startsWith('127.0.0.1')) ? `http://${u}` : `https://${u}`;
+  }
+  return u;
+}
+
+function getBridgeHttpBase() {
+  const input = document.getElementById('bridge-url-input');
+  const raw = input ? input.value : localStorage.getItem(STORAGE_KEYS.bridgeUrl) || '';
+  return normalizeBridgeUrl(raw);
+}
+
+function getBridgeWsUrl() {
+  const base = getBridgeHttpBase();
+  if (base) {
+    return `${base.replace(/^http/i, 'ws')}/ws`;
+  }
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${location.host}/ws`;
+}
 
 const DEFAULT_SERVERS = [
   {
@@ -510,11 +537,15 @@ function escapeHtml(str) {
 }
 
 async function pingServer(host, port, version) {
+  const base = getBridgeHttpBase();
+  if (!base && IS_STATIC_PAGES_HOST) {
+    throw new Error('Bạn đang mở bản tĩnh GitHub Pages. Hãy nhập địa chỉ Bridge Server Node.js (VD: https://xxx.onrender.com) ở ô phía trên để Ping/kết nối server Minecraft thật.');
+  }
   const qs = new URLSearchParams({ host, port: String(port || 25565), version: version || 'auto' });
-  const res = await fetch(`/api/ping?${qs.toString()}`);
+  const res = await fetch(`${base}/api/ping?${qs.toString()}`);
   const ct = res.headers.get('content-type') || '';
   if (!res.ok || !ct.includes('application/json')) {
-    throw new Error(`Không thể truy cập /api/ping (HTTP ${res.status}). Hãy đảm bảo server CraftWeb đang chạy trực tiếp.`);
+    throw new Error(`Không thể truy cập /api/ping (HTTP ${res.status}). Hãy kiểm tra địa chỉ Bridge Server Node.js.`);
   }
   return res.json();
 }
@@ -546,7 +577,7 @@ function flushHttpSendQueue() {
   if (state.bridgeMode !== 'http' || !state.httpSid || state.httpSendQueue.length === 0) return;
   const batch = state.httpSendQueue.splice(0, 20);
   const sid = state.httpSid;
-  fetch('/api/bridge/send', {
+  fetch(`${getBridgeHttpBase()}/api/bridge/send`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ sid, messages: batch }),
@@ -598,7 +629,7 @@ function disconnectWsQuietly() {
   if (state.httpSid) {
     const oldSid = state.httpSid;
     state.httpSid = null;
-    fetch('/api/bridge/close', {
+    fetch(`${getBridgeHttpBase()}/api/bridge/close`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sid: oldSid }),
@@ -623,9 +654,16 @@ function decodeSectionRle(rle, palette) {
 }
 
 async function startHttpBridgeFallback(connectPayload) {
+  const base = getBridgeHttpBase();
+  if (!base && IS_STATIC_PAGES_HOST) {
+    showConnectingError(
+      'GitHub Pages chỉ chạy giao diện web tĩnh (Chơi đơn hoạt động ngay!). Để kết nối server Minecraft Java thật, hãy deploy backend Node.js của repo (Dockerfile / Render / Railway / Fly.io hoặc npm start trên máy) rồi dán URL Bridge Server vào ô cấu hình trong mục Chơi mạng.'
+    );
+    return;
+  }
   $('connecting-message').textContent = 'WebSocket bị chặn — đang tự chuyển sang cầu nối HTTP...';
   try {
-    const res = await fetch('/api/bridge/open', {
+    const res = await fetch(`${base}/api/bridge/open`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ connect: connectPayload }),
@@ -645,17 +683,18 @@ async function startHttpBridgeFallback(connectPayload) {
     runHttpPollLoop(sid);
   } catch (err) {
     showConnectingError(
-      `Không thể kết nối cầu nối CraftWeb (cả WebSocket lẫn HTTP đều thất bại: ${err.message}). Nếu bạn đang xem trong trình duyệt preview bị giới hạn proxy, hãy mở http://localhost:3000 trực tiếp trên trình duyệt máy/điện thoại.`
+      `Không thể kết nối cầu nối CraftWeb (cả WebSocket lẫn HTTP đều thất bại: ${err.message}). Hãy kiểm tra địa chỉ Bridge Server Node.js đang hoạt động.`
     );
   }
 }
 
 async function runHttpPollLoop(sid) {
+  const base = getBridgeHttpBase();
   while (state.bridgeMode === 'http' && state.httpSid === sid) {
     const controller = new AbortController();
     state.httpPollAbort = controller;
     try {
-      const res = await fetch(`/api/bridge/poll?sid=${encodeURIComponent(sid)}&wait=1200`, {
+      const res = await fetch(`${base}/api/bridge/poll?sid=${encodeURIComponent(sid)}&wait=1200`, {
         signal: controller.signal,
       });
       if (state.httpSid !== sid) break;
@@ -694,6 +733,18 @@ function connectMultiplayer(rawHost, rawPort, version) {
   if (!host) {
     showMpFeedback('Vui lòng nhập địa chỉ máy chủ Minecraft.');
     return;
+  }
+
+  const base = getBridgeHttpBase();
+  if (!base && IS_STATIC_PAGES_HOST) {
+    showMpFeedback(
+      'Bạn đang ở bản GitHub Pages tĩnh. Hãy nhập URL Bridge Server Node.js (VD: https://ten-app.onrender.com) ở ô phía trên để vào server Minecraft thật, hoặc bấm Chơi đơn để chơi ngay trên web!',
+      true
+    );
+    return;
+  }
+  if (base) {
+    localStorage.setItem(STORAGE_KEYS.bridgeUrl, base);
   }
 
   state.username = username;
@@ -738,8 +789,7 @@ function connectMultiplayer(rawHost, rawPort, version) {
 
   let ws;
   try {
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws = new WebSocket(getBridgeWsUrl());
   } catch {
     fallbackToHttp();
     return;
@@ -1163,6 +1213,37 @@ $('btn-mp-save').addEventListener('click', () => {
 });
 $('btn-mp-refresh-all').addEventListener('click', () => {
   savedServers.forEach((_, idx) => pingServerEntry(idx));
+});
+
+const bridgeInput = $('bridge-url-input');
+if (bridgeInput) {
+  bridgeInput.value = localStorage.getItem(STORAGE_KEYS.bridgeUrl) || '';
+  bridgeInput.addEventListener('change', () => {
+    const clean = normalizeBridgeUrl(bridgeInput.value);
+    bridgeInput.value = clean;
+    if (clean) localStorage.setItem(STORAGE_KEYS.bridgeUrl, clean);
+    else localStorage.removeItem(STORAGE_KEYS.bridgeUrl);
+  });
+}
+$('btn-bridge-check')?.addEventListener('click', async () => {
+  const base = getBridgeHttpBase();
+  if (!base && IS_STATIC_PAGES_HOST) {
+    showMpFeedback('Hãy nhập URL Bridge Server Node.js (VD: https://ten-app.onrender.com) trước khi kiểm tra.', true);
+    return;
+  }
+  if (base) localStorage.setItem(STORAGE_KEYS.bridgeUrl, base);
+  showMpFeedback(`Đang kiểm tra Bridge Server tại ${base || location.origin}...`, false);
+  try {
+    const res = await fetch(`${base}/api/health`);
+    const data = await res.json();
+    if (data?.ok) {
+      showMpFeedback(`Bridge OK! Hỗ trợ: ${(data.transports || ['ws']).join(', ')} (${base || location.origin}).`, false);
+    } else {
+      showMpFeedback('Bridge phản hồi nhưng không hợp lệ.', true);
+    }
+  } catch (err) {
+    showMpFeedback(`Không kết nối được Bridge Server: ${err.message}`, true);
+  }
 });
 
 $('btn-connecting-cancel').addEventListener('click', () => {

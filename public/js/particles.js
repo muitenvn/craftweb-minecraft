@@ -1,5 +1,5 @@
 // Simple crisp block-break chip particles
-import * as THREE from '/vendor/three/three.module.js';
+import * as THREE from '../vendor/three/three.module.js';
 import { getBlockDef } from './blocks.js';
 
 const COLOR_MAP = {

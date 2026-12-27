@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: craftweb-bridge
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"

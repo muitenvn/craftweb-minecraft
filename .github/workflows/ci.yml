@@ -1,0 +1,83 @@
+name: CI — Syntax & Minecraft Bridge E2E
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  verify-bridge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Syntax checks
+        run: |
+          node --check server.js
+          node --check server/mc-bridge.js
+          node --check server/demo-mc-server.js
+          node --check scripts/build-pages.js
+          for f in public/js/*.js; do node --check "$f"; done
+
+      - name: Verify Pages build
+        run: npm run build:pages
+
+      - name: Smoke test real Minecraft TCP <-> WebSocket/HTTP Bridge
+        run: |
+          node server/demo-mc-server.js &
+          DEMO_PID=$!
+          node server.js &
+          WEB_PID=$!
+          trap "kill $DEMO_PID $WEB_PID 2>/dev/null || true" EXIT
+          sleep 2
+
+          node -e "
+          const health = await fetch('http://localhost:3000/api/health').then(r => r.json());
+          if (!health.ok) throw new Error('Health failed');
+          const ping = await fetch('http://localhost:3000/api/ping?host=localhost&port=25565&version=auto').then(r => r.json());
+          console.log('PING:', ping);
+          if (!ping.online) throw new Error('Ping failed');
+
+          const open = await fetch('http://localhost:3000/api/bridge/open', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ connect: { type: 'connect', host: 'localhost', port: 25565, version: 'auto', username: 'CiBotVN' } })
+          }).then(r => r.json());
+          const sid = open.sid;
+          let joined = false, chunks = 0, chatReply = false, invCount = 0;
+          const deadline = Date.now() + 15000;
+          while (Date.now() < deadline && !(joined && chunks >= 5 && chatReply && invCount > 0)) {
+            const p = await fetch('http://localhost:3000/api/bridge/poll?sid=' + sid + '&wait=1000').then(r => r.json());
+            for (const m of (p.messages || [])) {
+              if (m.type === 'joined') {
+                joined = true;
+                await fetch('http://localhost:3000/api/bridge/send', {
+                  method: 'POST', headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ sid, message: { type: 'chat', text: '/help' } })
+                });
+              }
+              if (m.type === 'chunk_section') chunks++;
+              if (m.type === 'inventory') invCount = (m.hotbar || []).filter(Boolean).length;
+              if (m.type === 'chat' && m.text.includes('/help')) chatReply = true;
+            }
+          }
+          await fetch('http://localhost:3000/api/bridge/close', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sid })
+          });
+          console.log('E2E RESULT:', { joined, chunks, chatReply, invCount });
+          if (!(joined && chunks >= 5 && chatReply && invCount > 0)) process.exit(1);
+          "

@@ -2,7 +2,7 @@
   "name": "CraftWeb — Minecraft Web",
   "short_name": "CraftWeb",
   "description": "Minecraft 3D trên Web hỗ trợ kết nối server Minecraft Java thật bằng tài khoản offline/crack.",
-  "start_url": "/",
+  "start_url": "./",
   "display": "fullscreen",
   "orientation": "landscape",
   "background_color": "#1a241d",

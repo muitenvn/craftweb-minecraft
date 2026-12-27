@@ -1,5 +1,5 @@
 // Blocky Minecraft-style player & mob entity renderer with floating nametags
-import * as THREE from '/vendor/three/three.module.js';
+import * as THREE from '../vendor/three/three.module.js';
 
 function createNametagSprite(text, isPlayer = true) {
   const canvas = document.createElement('canvas');

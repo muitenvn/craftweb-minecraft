@@ -1,5 +1,5 @@
 // Procedural 16x16 Minecraft-style pixel-art texture atlas + isometric hotbar thumbnails
-import * as THREE from '/vendor/three/three.module.js';
+import * as THREE from '../vendor/three/three.module.js';
 import { getBlockDef } from './blocks.js';
 
 const TILE_SIZE = 16;

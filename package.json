@@ -6,7 +6,8 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "start": "node server.js",
-    "demo-server": "node server/demo-mc-server.js"
+    "demo-server": "node server/demo-mc-server.js",
+    "build:pages": "node scripts/build-pages.js"
   },
   "keywords": [],
   "type": "module",

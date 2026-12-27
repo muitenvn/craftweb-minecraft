@@ -13,6 +13,13 @@ const PORT = Number(process.env.PORT || 3000);
 const app = express();
 
 app.use(express.json({ limit: '1mb' }));
+app.use('/api', (req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
 app.use(express.static(path.join(__dirname, 'public')));
 // Serve self-hosted Three.js so the web client runs completely offline with no CDN dependency
 app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules', 'three', 'build')));

@@ -9,9 +9,9 @@
   <meta name="theme-color" content="#1a241d" />
   <title>CraftWeb — Minecraft Web &amp; Kết nối Server Crack</title>
   <meta name="description" content="Trò chơi Minecraft voxel chạy trực tiếp trên web, hỗ trợ chơi đơn sinh tồn/sáng tạo và kết nối server Minecraft Java thật bằng tài khoản offline/crack." />
-  <link rel="manifest" href="/manifest.json" />
+  <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23866043'/%3E%3Crect width='16' height='5' fill='%2362a840'/%3E%3Crect x='2' y='5' width='3' height='2' fill='%2362a840'/%3E%3Crect x='9' y='5' width='4' height='1' fill='%234a8a2e'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="./css/style.css" />
 </head>
 <body>
   <canvas id="game-canvas" tabindex="0"></canvas>
@@ -113,6 +113,14 @@
               <option value="1.12.2">1.12.2</option>
               <option value="1.8.9">1.8.9</option>
             </select>
+          </div>
+        </div>
+
+        <div class="field-group" style="background:rgba(12,16,13,0.5);padding:8px 10px;border-radius:3px;border:1px solid #353d37;">
+          <label for="bridge-url-input">Địa chỉ Bridge Server Node.js (để trống nếu chạy <code>npm start</code> tại máy)</label>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input id="bridge-url-input" type="text" placeholder="Ví dụ: https://craftweb-bridge.onrender.com (bắt buộc khi chơi trên GitHub Pages)" spellcheck="false" />
+            <button id="btn-bridge-check" class="mc-btn small" style="white-space:nowrap;">Kiểm tra Bridge</button>
           </div>
         </div>
 
@@ -285,6 +293,6 @@
     </div>
   </section>
 
-  <script type="module" src="/js/app.js"></script>
+  <script type="module" src="./js/app.js"></script>
 </body>
 </html>
