@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#1a241d" />
+  <title>CraftWeb — Minecraft Web &amp; Kết nối Server Crack</title>
+  <meta name="description" content="Trò chơi Minecraft voxel chạy trực tiếp trên web, hỗ trợ chơi đơn sinh tồn/sáng tạo và kết nối server Minecraft Java thật bằng tài khoản offline/crack." />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23866043'/%3E%3Crect width='16' height='5' fill='%2362a840'/%3E%3Crect x='2' y='5' width='3' height='2' fill='%2362a840'/%3E%3Crect x='9' y='5' width='4' height='1' fill='%234a8a2e'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <canvas id="game-canvas" tabindex="0"></canvas>
+
+  <!-- Mobile Portrait Rotate Prompt -->
+  <div id="rotate-overlay" class="rotate-overlay hidden">
+    <div class="rotate-card">
+      <div class="rotate-phone-icon" aria-hidden="true"></div>
+      <h2>Xoay ngang điện thoại</h2>
+      <p>Chế độ màn hình ngang &amp; toàn màn hình giúp chơi mượt hơn, tầm nhìn rộng hơn và điều khiển dễ hơn.</p>
+      <div class="rotate-actions">
+        <button id="btn-rotate-fullscreen" class="mc-btn primary">Toàn màn hình &amp; Xoay ngang</button>
+        <button id="btn-rotate-dismiss" class="mc-btn small">Tiếp tục ở màn hình dọc</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Title Screen -->
+  <section id="screen-title" class="overlay-screen">
+    <button id="btn-fullscreen-title" class="corner-fs-btn" title="Toàn màn hình &amp; Xoay ngang" aria-label="Toàn màn hình">⛶</button>
+    <div class="title-stack">
+      <div class="logo-wrap">
+        <h1 class="logo-title">CRAFT<span>WEB</span></h1>
+        <p class="logo-sub">Minecraft trên Web • Hỗ trợ Server thật (Crack/Offline)</p>
+      </div>
+
+      <div class="account-card">
+        <canvas id="avatar-preview" class="avatar-canvas" width="8" height="8"></canvas>
+        <div class="account-fields">
+          <div class="account-label-row">
+            <label for="username-input">Tên người chơi (Offline)</label>
+            <span class="offline-tag">CRACK / OFFLINE</span>
+          </div>
+          <input id="username-input" type="text" maxlength="16" placeholder="Ví dụ: SteveVN" value="SteveVN" autocomplete="off" spellcheck="false" />
+        </div>
+      </div>
+
+      <div class="menu-buttons">
+        <div class="menu-primary-grid">
+          <button id="btn-singleplayer" class="mc-btn primary">Chơi đơn</button>
+          <button id="btn-multiplayer" class="mc-btn">Chơi mạng (Server thật)</button>
+        </div>
+        <div class="menu-row">
+          <button id="btn-sp-mode" class="mc-btn small">Chế độ: Sáng tạo</button>
+          <button id="btn-toggle-audio-menu" class="mc-btn small">Âm thanh: Bật</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls-strip">
+      <span><kbd>WASD</kbd> Di chuyển</span>
+      <span><kbd>Space</kbd> Nhảy</span>
+      <span><kbd>F</kbd> Bay</span>
+      <span><kbd>Chuột trái</kbd> Phá khối</span>
+      <span><kbd>Chuột phải</kbd> Đặt khối</span>
+      <span><kbd>1-9</kbd> Đổi khối</span>
+      <span><kbd>E</kbd> Túi đồ</span>
+      <span><kbd>T</kbd> Chat</span>
+      <span><kbd>F3</kbd> Thông số</span>
+    </div>
+  </section>
+
+  <!-- Multiplayer Server Browser -->
+  <section id="screen-multiplayer" class="overlay-screen dark hidden">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2>Chơi mạng — Server Minecraft thật (Offline/Crack)</h2>
+        <div class="header-actions">
+          <button id="btn-mp-fs" class="mc-btn small" title="Toàn màn hình">⛶</button>
+          <button id="btn-mp-back" class="mc-btn small">Quay lại</button>
+        </div>
+      </div>
+
+      <div class="modal-body-scroll">
+        <div class="notice-box">
+          <strong>Lưu ý tài khoản crack:</strong> Client này dùng chế độ xác thực <code>offline</code> (không cần mật khẩu Microsoft) và kết nối được mọi server Java bật <code>online-mode=false</code> (server crack, LAN, server riêng, hoặc <code>npm run demo-server</code>). Tự động chuyển sang cầu nối HTTP nếu trình duyệt/proxy chặn WebSocket.
+        </div>
+
+        <div class="connect-grid">
+          <div class="field-group">
+            <label for="mp-host">Địa chỉ Server (IP / domain)</label>
+            <input id="mp-host" type="text" placeholder="localhost hoặc play.example.com" value="localhost" spellcheck="false" />
+          </div>
+          <div class="field-group">
+            <label for="mp-port">Cổng (Port)</label>
+            <input id="mp-port" type="number" min="1" max="65535" value="25565" />
+          </div>
+          <div class="field-group">
+            <label for="mp-version">Phiên bản MC</label>
+            <select id="mp-version">
+              <option value="auto">Tự động</option>
+              <option value="1.21.4">1.21.4</option>
+              <option value="1.21.1">1.21.1</option>
+              <option value="1.20.4">1.20.4</option>
+              <option value="1.20.1">1.20.1</option>
+              <option value="1.19.4">1.19.4</option>
+              <option value="1.18.2">1.18.2</option>
+              <option value="1.16.5">1.16.5</option>
+              <option value="1.12.2">1.12.2</option>
+              <option value="1.8.9">1.8.9</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="connect-actions">
+          <button id="btn-mp-connect" class="mc-btn primary small">Kết nối ngay</button>
+          <button id="btn-mp-ping" class="mc-btn small">Kiểm tra (Ping)</button>
+          <button id="btn-mp-save" class="mc-btn small">Lưu server</button>
+          <button id="btn-mp-refresh-all" class="mc-btn small">Làm mới</button>
+        </div>
+
+        <div id="mp-feedback" class="error-text hidden"></div>
+
+        <div class="field-group">
+          <label>Danh sách máy chủ đã lưu</label>
+          <div id="server-list" class="server-list"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Connecting / Status Modal -->
+  <section id="screen-connecting" class="overlay-screen dark hidden">
+    <div class="modal-panel narrow" style="text-align: center;">
+      <h2 id="connecting-title">Đang kết nối...</h2>
+      <div id="connecting-spinner" class="loader-cube"></div>
+      <p id="connecting-message" style="font-size: 0.88rem; color: #d8e0da; line-height: 1.45;"></p>
+      <div id="connecting-error" class="error-text hidden" style="text-align: left;"></div>
+      <div class="connect-actions" style="justify-content: center;">
+        <button id="btn-connecting-retry" class="mc-btn primary small hidden">Thử lại</button>
+        <button id="btn-connecting-cancel" class="mc-btn small">Hủy / Quay lại</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- In-Game HUD -->
+  <div id="hud" class="hidden">
+    <div class="crosshair"></div>
+
+    <div class="hud-top-left">
+      <div id="hud-mode-badge" class="hud-badge">Chơi đơn</div>
+      <div id="hud-pos-mini" class="hud-badge">XYZ: 0, 0, 0</div>
+    </div>
+
+    <div id="lock-hint" class="lock-hint">Nhấp vào màn hình để khóa chuột • Esc để mở menu</div>
+    <div id="hud-debug" class="hud-debug hidden"></div>
+
+    <!-- Compact Quick Bar (always visible on touch devices, super convenient on landscape phones) -->
+    <div id="mobile-topbar" class="mobile-topbar">
+      <button class="hud-icon-btn" id="mob-chat" aria-label="Chat" title="Chat">💬</button>
+      <button class="hud-icon-btn" id="mob-inv" aria-label="Túi đồ" title="Túi đồ">🎒</button>
+      <button class="hud-icon-btn" id="mob-fly" aria-label="Bay" title="Bật/tắt bay">🪽</button>
+      <button class="hud-icon-btn" id="mob-fs" aria-label="Toàn màn hình" title="Toàn màn hình">⛶</button>
+      <button class="hud-icon-btn" id="mob-menu" aria-label="Menu" title="Menu">☰</button>
+    </div>
+
+    <div id="tab-list" class="tab-list hidden">
+      <h4>Người chơi trực tuyến</h4>
+      <div id="tab-players-container"></div>
+    </div>
+
+    <div id="chat-wrap" class="chat-wrap">
+      <div id="chat-messages" class="chat-messages"></div>
+      <div id="chat-quick" class="chat-quick hidden">
+        <button class="chat-chip" data-cmd="/help">/help</button>
+        <button class="chat-chip" data-cmd="/time set day">/time set day</button>
+        <button class="chat-chip" data-cmd="/gamemode creative">/gamemode creative</button>
+        <button class="chat-chip" data-cmd="/login ">/login</button>
+        <button class="chat-chip" data-cmd="/register ">/register</button>
+      </div>
+      <div id="chat-input-row" class="chat-input-row hidden">
+        <input id="chat-input" type="text" maxlength="256" placeholder="Nhập tin nhắn hoặc lệnh (/login, /help...) — Enter để gửi" autocomplete="off" />
+        <button id="chat-send-btn" class="mc-btn primary small">Gửi</button>
+      </div>
+    </div>
+
+    <div class="hud-bottom">
+      <div id="item-toast" class="item-toast"></div>
+      <div id="vitals-row" class="vitals-row hidden">
+        <span id="hearts-bar" class="hearts-bar"></span>
+        <span id="food-bar" class="food-bar"></span>
+      </div>
+      <div id="xp-bar" class="xp-bar hidden">
+        <div id="xp-fill" class="xp-fill"></div>
+      </div>
+      <div id="hotbar" class="hotbar"></div>
+    </div>
+  </div>
+
+  <!-- Upgraded Mobile Touch Controls (Analog Joystick + Bedrock-style Action Cluster) -->
+  <div id="touch-controls" class="touch-controls">
+    <div id="joy-zone" class="joy-zone">
+      <div id="joy-base" class="joy-base">
+        <div id="joy-stick" class="joy-stick"></div>
+      </div>
+      <button id="touch-sneak" class="mob-pill-btn" aria-label="Cúi hoặc bay xuống">Cúi</button>
+    </div>
+
+    <div class="touch-actions">
+      <div class="touch-action-row">
+        <button class="mob-action-btn mine" id="touch-break" aria-label="Phá khối">
+          <span class="act-icon">⛏</span>
+          <span class="act-lbl">Phá</span>
+        </button>
+        <button class="mob-action-btn place" id="touch-place" aria-label="Đặt khối">
+          <span class="act-icon">⬚</span>
+          <span class="act-lbl">Đặt</span>
+        </button>
+      </div>
+      <div class="touch-action-row">
+        <button class="mob-action-btn jump" id="touch-jump" aria-label="Nhảy hoặc bay lên">
+          <span class="act-icon">▲</span>
+          <span class="act-lbl">Nhảy</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Inventory / Creative Block Picker -->
+  <section id="screen-inventory" class="overlay-screen dark hidden">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 id="inv-title">Kho khối (Chạm để chọn vào ô hotbar)</h2>
+        <button id="btn-inv-close" class="mc-btn small">Đóng (E)</button>
+      </div>
+      <div class="modal-body-scroll">
+        <div id="inv-grid" class="inv-grid"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Pause Menu -->
+  <section id="screen-pause" class="overlay-screen dark hidden">
+    <div class="modal-panel narrow">
+      <div class="modal-header">
+        <h2>Tạm dừng</h2>
+        <span id="pause-mode-text" style="font-size: 0.78rem; color: #ffe87a;"></span>
+      </div>
+      <div class="setting-row">
+        <span>Tầm nhìn (Chunks)</span>
+        <input id="setting-radius" type="range" min="2" max="6" step="1" value="4" />
+      </div>
+      <div class="setting-row">
+        <span>Độ nhạy nhìn</span>
+        <input id="setting-sens" type="range" min="5" max="45" step="1" value="22" />
+      </div>
+      <div class="menu-buttons">
+        <button id="btn-resume" class="mc-btn primary">Tiếp tục chơi</button>
+        <div class="menu-row">
+          <button id="btn-pause-fs" class="mc-btn small">⛶ Toàn màn hình</button>
+          <button id="btn-pause-audio" class="mc-btn small">Âm thanh: Bật</button>
+        </div>
+        <div class="menu-row">
+          <button id="btn-pause-gamemode" class="mc-btn small">Sinh tồn / Sáng tạo</button>
+          <button id="btn-pause-respawn" class="mc-btn small">Về hồi sinh</button>
+        </div>
+        <button id="btn-disconnect" class="mc-btn danger">Rời thế giới / Về menu</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Death Screen -->
+  <section id="screen-death" class="overlay-screen dark hidden" style="background: rgba(110, 18, 18, 0.62);">
+    <div class="modal-panel narrow" style="text-align: center;">
+      <h2 style="color: #ff9a92;">Bạn đã chết!</h2>
+      <p style="font-size: 0.9rem; color: #f0dcd9;">Nhấn Hồi sinh để tiếp tục chơi.</p>
+      <div class="menu-buttons">
+        <button id="btn-respawn-death" class="mc-btn primary">Hồi sinh</button>
+        <button id="btn-death-menu" class="mc-btn danger">Về menu chính</button>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

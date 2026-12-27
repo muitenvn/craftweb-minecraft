@@ -1,0 +1,1840 @@
+// CraftWeb — Main Voxel Game Engine + Offline/Cracked Real Server Client
+import * as THREE from '/vendor/three/three.module.js';
+import {
+  DEFAULT_HOTBAR,
+  PLACEABLE_BLOCKS,
+  getBlockDef,
+  resolveMcBlockId,
+} from './blocks.js';
+import { getBlockThumbnail } from './textures.js';
+import { VoxelWorld, raycastVoxel } from './world.js';
+import {
+  buildStarterHouse,
+  generateSingleplayerChunk,
+  getTerrainHeight,
+} from './terrain.js';
+import { PLAYER_EYE_HEIGHT, PlayerController } from './player.js';
+import { EntityManager } from './entities.js';
+import { ParticleSystem } from './particles.js';
+import { sound } from './audio.js';
+
+const STORAGE_KEYS = {
+  username: 'craftweb_username',
+  servers: 'craftweb_servers',
+};
+
+const DEFAULT_SERVERS = [
+  {
+    name: 'CrossplayVN (Server Crack)',
+    host: 'crossplayvn.seedloaf.gg',
+    port: 25565,
+    version: 'auto',
+  },
+  {
+    name: 'Server thử nghiệm nội bộ (Crack)',
+    host: 'localhost',
+    port: 25565,
+    version: 'auto',
+  },
+];
+
+// DOM helpers
+const $ = (id) => document.getElementById(id);
+const canvas = $('game-canvas');
+
+const isTouchDevice =
+  window.matchMedia?.('(pointer: coarse)').matches ||
+  'ontouchstart' in window ||
+  navigator.maxTouchPoints > 0;
+if (isTouchDevice) {
+  document.body.classList.add('is-touch');
+}
+
+// Game state
+const state = {
+  mode: 'menu', // 'menu' | 'singleplayer' | 'multiplayer'
+  spGamemode: 'creative', // 'creative' | 'survival'
+  mpGamemode: 'survival',
+  username: localStorage.getItem(STORAGE_KEYS.username) || 'SteveVN',
+  paused: false,
+  chatOpen: false,
+  inventoryOpen: false,
+  debugOpen: false,
+  dead: false,
+  pointerLocked: false,
+  dragLooking: false,
+  lastPointer: { x: 0, y: 0 },
+  renderRadius: 4,
+  timeOfDay: 6000, // 0..24000 (6000 = noon)
+  health: 20,
+  food: 20,
+  xpProgress: 0,
+  xpLevel: 0,
+  serverInfo: null,
+  playerList: [],
+  chatHistory: [],
+  chatHistIdx: -1,
+  hotbar: DEFAULT_HOTBAR.map((id) => ({ id, count: 64 })),
+  heldSlot: 0,
+  lastMoveSend: 0,
+  toastTimer: null,
+  ws: null,
+  bridgeMode: 'none', // 'none' | 'ws' | 'http'
+  httpSid: null,
+  httpPollAbort: null,
+  httpSendQueue: [],
+  httpSendTimer: null,
+  lastConnectParams: null,
+  rotateDismissed: false,
+  currentTarget: null,
+  breaking: false,
+  breakProgress: 0,
+  fpsFrames: 0,
+  fpsTimer: 0,
+  fps: 60,
+  panoramaAngle: 0,
+};
+
+// Load saved servers
+function loadServers() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.servers);
+    if (!raw) return [...DEFAULT_SERVERS];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : [...DEFAULT_SERVERS];
+  } catch {
+    return [...DEFAULT_SERVERS];
+  }
+}
+function saveServers(list) {
+  localStorage.setItem(STORAGE_KEYS.servers, JSON.stringify(list));
+}
+let savedServers = loadServers();
+
+// Three.js Setup
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x88c4f7);
+scene.fog = new THREE.Fog(0x88c4f7, 36, 76);
+
+const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 160);
+camera.rotation.order = 'YXZ';
+
+// Lights (calibrated for sRGB CanvasTexture + linear vertex AO)
+const hemiLight = new THREE.HemisphereLight(0xeef8ff, 0x7d7264, 1.38);
+scene.add(hemiLight);
+const sunLight = new THREE.DirectionalLight(0xfff8e6, 1.28);
+sunLight.position.set(45, 75, 35);
+scene.add(sunLight);
+
+// Sun & Moon & Clouds
+const sunMesh = new THREE.Mesh(
+  new THREE.BoxGeometry(8, 8, 8),
+  new THREE.MeshBasicMaterial({ color: 0xfff3a8, fog: false })
+);
+scene.add(sunMesh);
+
+const moonMesh = new THREE.Mesh(
+  new THREE.BoxGeometry(6, 6, 6),
+  new THREE.MeshBasicMaterial({ color: 0xdce6f5, fog: false })
+);
+scene.add(moonMesh);
+
+const cloudGroup = new THREE.Group();
+const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.78 });
+for (let i = 0; i < 24; i++) {
+  const cw = 8 + Math.random() * 14;
+  const cd = 8 + Math.random() * 14;
+  const m = new THREE.Mesh(new THREE.BoxGeometry(cw, 2.2, cd), cloudMat);
+  m.position.set((Math.random() - 0.5) * 160, 58 + (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 160);
+  cloudGroup.add(m);
+}
+scene.add(cloudGroup);
+
+// Block highlight wireframe
+const highlightBox = new THREE.LineSegments(
+  new THREE.EdgesGeometry(new THREE.BoxGeometry(1.006, 1.006, 1.006)),
+  new THREE.LineBasicMaterial({ color: 0x111111, linewidth: 2 })
+);
+highlightBox.visible = false;
+scene.add(highlightBox);
+
+// First-person hand / held block viewmodel attached to camera
+const handGroup = new THREE.Group();
+handGroup.position.set(0.46, -0.38, -0.62);
+const handMesh = new THREE.Mesh(
+  new THREE.BoxGeometry(0.26, 0.26, 0.26),
+  new THREE.MeshLambertMaterial({ color: 0xd8a882 })
+);
+handMesh.rotation.set(0.18, 0.48, 0);
+handGroup.add(handMesh);
+camera.add(handGroup);
+scene.add(camera);
+
+const world = new VoxelWorld(scene);
+const player = new PlayerController(world);
+const entities = new EntityManager(scene);
+const particles = new ParticleSystem(scene);
+
+// Generate starter local panorama world immediately so menu background is alive!
+function buildLocalWorld(seed = 2026) {
+  world.clear();
+  entities.clear();
+  const r = Math.max(3, state.renderRadius);
+  for (let cx = -r; cx <= r; cx++) {
+    for (let cz = -r; cz <= r; cz++) {
+      generateSingleplayerChunk(world, cx, cz, seed);
+    }
+  }
+  const houseY = buildStarterHouse(world, 6, -6, seed);
+  // Mark all generated sections dirty and build initial batches right away
+  for (const key of world.sections.keys()) {
+    world.dirtySections.add(key);
+  }
+  world.rebuildDirty(200, { x: 0, y: houseY, z: 0 });
+  const spawnY = getTerrainHeight(0, 0, seed) + 2;
+  player.reset(0.5, spawnY, 0.5, -Math.PI * 0.25, -0.1);
+}
+
+buildLocalWorld();
+
+// Draw deterministic pixel avatar preview for the cracked username
+function drawAvatar(name) {
+  const c = $('avatar-preview');
+  const ctx = c.getContext('2d');
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (Math.imul(h, 31) + name.charCodeAt(i)) | 0;
+  const hairs = ['#4a2e16', '#26201a', '#a87c32', '#6b2a22', '#3d568c'];
+  const shirts = ['#2ea3c8', '#5aa340', '#c85b35', '#7e5cc4', '#d4a32c'];
+  const skin = '#d9a77e';
+  const hair = hairs[Math.abs(h) % hairs.length];
+  const shirt = shirts[Math.abs(h >> 3) % shirts.length];
+
+  ctx.fillStyle = skin;
+  ctx.fillRect(0, 0, 8, 8);
+  // Hair top & sides
+  ctx.fillStyle = hair;
+  ctx.fillRect(0, 0, 8, 2);
+  ctx.fillRect(0, 2, 1, 1);
+  ctx.fillRect(7, 2, 1, 1);
+  // Eyes
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(1, 3, 1, 1);
+  ctx.fillRect(6, 3, 1, 1);
+  ctx.fillStyle = shirt;
+  ctx.fillRect(2, 3, 1, 1);
+  ctx.fillRect(5, 3, 1, 1);
+  // Nose & mouth
+  ctx.fillStyle = '#b9835b';
+  ctx.fillRect(3, 4, 2, 1);
+  ctx.fillStyle = '#75462b';
+  ctx.fillRect(2, 5, 4, 1);
+  ctx.fillRect(2, 6, 1, 1);
+  ctx.fillRect(5, 6, 1, 1);
+}
+
+$('username-input').value = state.username;
+drawAvatar(state.username);
+$('username-input').addEventListener('input', (e) => {
+  const clean = e.target.value.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 16);
+  if (clean !== e.target.value) e.target.value = clean;
+  state.username = clean || 'SteveVN';
+  localStorage.setItem(STORAGE_KEYS.username, state.username);
+  drawAvatar(state.username);
+});
+
+// Hand preview updater
+const handImgLoader = new THREE.TextureLoader();
+const handMatCache = new Map();
+function updateHandModel() {
+  const slot = state.hotbar[state.heldSlot];
+  if (!slot || slot.id === 0) {
+    handMesh.scale.set(0.55, 1.35, 0.55);
+    handMesh.material = new THREE.MeshLambertMaterial({ color: 0xd8a882 });
+    return;
+  }
+  handMesh.scale.set(1, 1, 1);
+  if (!handMatCache.has(slot.id)) {
+    const tex = handImgLoader.load(getBlockThumbnail(slot.id));
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    handMatCache.set(slot.id, new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
+  }
+  handMesh.material = handMatCache.get(slot.id);
+}
+
+// UI Renderers
+function renderHotbar() {
+  const bar = $('hotbar');
+  bar.innerHTML = '';
+  for (let i = 0; i < 9; i++) {
+    const item = state.hotbar[i];
+    const div = document.createElement('div');
+    div.className = `hotbar-slot${i === state.heldSlot ? ' active' : ''}`;
+    div.innerHTML = `<span class="slot-num">${i + 1}</span>`;
+    if (item && item.id > 0) {
+      const img = document.createElement('img');
+      img.src = getBlockThumbnail(item.id);
+      img.alt = getBlockDef(item.id).label;
+      div.appendChild(img);
+      if (state.mode === 'multiplayer' && item.count > 1) {
+        const c = document.createElement('span');
+        c.className = 'slot-count';
+        c.textContent = String(item.count);
+        div.appendChild(c);
+      }
+    }
+    div.addEventListener('click', () => {
+      selectHotbarSlot(i);
+    });
+    bar.appendChild(div);
+  }
+  updateHandModel();
+}
+
+function selectHotbarSlot(idx) {
+  state.heldSlot = ((idx % 9) + 9) % 9;
+  renderHotbar();
+  const item = state.hotbar[state.heldSlot];
+  const label = item && item.id > 0 ? (item.displayName || getBlockDef(item.id).label) : 'Tay không';
+  showToast(label);
+  if (state.mode === 'multiplayer') {
+    bridgeSend({ type: 'slot', slot: state.heldSlot });
+  }
+}
+
+function showToast(text) {
+  const el = $('item-toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(state.toastTimer);
+  state.toastTimer = setTimeout(() => el.classList.remove('show'), 1600);
+}
+
+function renderVitals() {
+  const showVitals =
+    (state.mode === 'singleplayer' && state.spGamemode === 'survival') ||
+    (state.mode === 'multiplayer' && state.mpGamemode !== 'creative' && state.mpGamemode !== 'spectator');
+  $('vitals-row').classList.toggle('hidden', !showVitals);
+  $('xp-bar').classList.toggle('hidden', !showVitals);
+  if (!showVitals) return;
+
+  const heartsFull = Math.ceil(Math.max(0, Math.min(20, state.health)) / 2);
+  const foodFull = Math.ceil(Math.max(0, Math.min(20, state.food)) / 2);
+  $('hearts-bar').textContent = '❤'.repeat(heartsFull) + '♡'.repeat(10 - heartsFull);
+  $('food-bar').textContent = '🍖'.repeat(foodFull) + '·'.repeat(10 - foodFull);
+  $('xp-fill').style.width = `${Math.round(Math.max(0, Math.min(1, state.xpProgress)) * 100)}%`;
+}
+
+function addChatLine(text, kind = 'normal') {
+  const box = $('chat-messages');
+  const div = document.createElement('div');
+  div.className = `chat-line ${kind}`;
+  div.textContent = text;
+  box.appendChild(div);
+  while (box.children.length > 80) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+
+function renderInventory() {
+  const grid = $('inv-grid');
+  grid.innerHTML = '';
+  for (const b of PLACEABLE_BLOCKS) {
+    const el = document.createElement('div');
+    el.className = 'inv-item';
+    el.innerHTML = `<img src="${getBlockThumbnail(b.id)}" alt="${b.label}" /><span>${b.label}</span>`;
+    el.addEventListener('click', () => {
+      state.hotbar[state.heldSlot] = { id: b.id, count: 64 };
+      renderHotbar();
+      sound.playClick();
+      toggleInventory(false);
+    });
+    grid.appendChild(el);
+  }
+}
+
+function renderTabList() {
+  const box = $('tab-players-container');
+  box.innerHTML = '';
+  const list = state.playerList.length ? state.playerList : [{ username: state.username, ping: 0 }];
+  for (const p of list) {
+    const row = document.createElement('div');
+    row.className = 'tab-player';
+    row.innerHTML = `<span>${p.username}</span><span style="color:#84d652">${p.ping ?? 0}ms</span>`;
+    box.appendChild(row);
+  }
+}
+
+function updateModeBadge() {
+  const badge = $('hud-mode-badge');
+  if (state.mode === 'singleplayer') {
+    const label = state.spGamemode === 'creative' ? 'Sáng tạo' : 'Sinh tồn';
+    badge.textContent = `Chơi đơn • ${label}`;
+    badge.classList.remove('online');
+    $('pause-mode-text').textContent = `Chơi đơn (${label})`;
+    $('btn-pause-gamemode').classList.remove('hidden');
+  } else if (state.mode === 'multiplayer' && state.serverInfo) {
+    badge.textContent = `${state.serverInfo.host}:${state.serverInfo.port} • ${state.username}`;
+    badge.classList.add('online');
+    $('pause-mode-text').textContent = `Multiplayer (${state.serverInfo.version})`;
+    $('btn-pause-gamemode').classList.add('hidden');
+  }
+}
+
+function showScreen(name) {
+  ['screen-title', 'screen-multiplayer', 'screen-connecting', 'screen-pause', 'screen-inventory', 'screen-death'].forEach((id) => {
+    $(id).classList.add('hidden');
+  });
+  if (name) $(name).classList.remove('hidden');
+}
+
+function setAudioEnabled(on) {
+  sound.enabled = on;
+  const label = `Âm thanh: ${on ? 'Bật' : 'Tắt'}`;
+  $('btn-toggle-audio-menu').textContent = label;
+  $('btn-pause-audio').textContent = label;
+}
+
+// Singleplayer entry
+function startSingleplayer() {
+  sound.ensure();
+  sound.playClick();
+  if (isTouchDevice) enterFullscreenLandscape();
+  disconnectWsQuietly();
+  state.mode = 'singleplayer';
+  state.dead = false;
+  state.paused = false;
+  state.chatOpen = false;
+  state.inventoryOpen = false;
+  state.health = 20;
+  state.food = 20;
+  state.hotbar = DEFAULT_HOTBAR.map((id) => ({ id, count: 64 }));
+  state.heldSlot = 0;
+  player.canFly = state.spGamemode === 'creative';
+  player.flying = state.spGamemode === 'creative';
+  $('mob-fly')?.classList.toggle('hidden', !player.canFly);
+
+  buildLocalWorld(2026);
+  showScreen(null);
+  $('hud').classList.remove('hidden');
+  $('touch-controls').classList.add('active');
+  $('chat-messages').innerHTML = '';
+  addChatLine('Chào mừng tới CraftWeb! Nhấn T hoặc / để chat & gõ lệnh (/help, /time set day, /gamemode creative).', 'system');
+  updateModeBadge();
+  renderHotbar();
+  renderVitals();
+  requestLock();
+}
+
+// Multiplayer server list & ping
+function showMpFeedback(msg, isError = true) {
+  const el = $('mp-feedback');
+  if (!msg) {
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  el.style.color = isError ? '#ff8a80' : '#9ff0aa';
+  el.style.borderColor = isError ? 'rgba(217,74,63,0.45)' : 'rgba(87,214,107,0.45)';
+  el.style.background = isError ? 'rgba(217,74,63,0.14)' : 'rgba(87,214,107,0.12)';
+}
+
+function renderServerList() {
+  const container = $('server-list');
+  container.innerHTML = '';
+  if (savedServers.length === 0) {
+    container.innerHTML = '<p style="font-size:0.84rem;color:#b4bcb6;">Chưa có máy chủ nào được lưu.</p>';
+    return;
+  }
+
+  savedServers.forEach((srv, idx) => {
+    const row = document.createElement('div');
+    row.className = 'server-item';
+    const status = srv._ping;
+    const statusHtml = status
+      ? status.online
+        ? `<span><span class="status-dot online"></span>${status.playersOnline}/${status.playersMax}</span><span style="color:#84d652">${status.latency ?? '?'}ms</span>`
+        : `<span><span class="status-dot offline"></span>Offline</span>`
+      : `<span><span class="status-dot"></span>Chưa rõ</span>`;
+
+    const iconInner = status?.favicon ? `<img src="${status.favicon}" alt="icon" />` : 'MC';
+    const motd = status?.online
+      ? `${status.motd || 'Máy chủ Minecraft'} (${status.version})`
+      : status?.error || 'Nhấn Ping để kiểm tra trạng thái';
+
+    row.innerHTML = `
+      <div class="server-icon">${iconInner}</div>
+      <div class="server-info">
+        <div class="server-name-row">
+          <span class="server-name">${escapeHtml(srv.name || srv.host)}</span>
+        </div>
+        <div class="server-addr">${escapeHtml(srv.host)}:${srv.port} • ${srv.version === 'auto' ? 'Tự động' : escapeHtml(srv.version)}</div>
+        <div class="server-motd">${escapeHtml(motd)}</div>
+      </div>
+      <div class="server-status">${statusHtml}</div>
+      <div class="server-btns">
+        <button class="mc-btn primary small" data-action="join">Vào</button>
+        <button class="mc-btn small" data-action="ping">Ping</button>
+        <button class="mc-btn danger small" data-action="del">Xóa</button>
+      </div>
+    `;
+
+    row.querySelector('[data-action="join"]').addEventListener('click', () => {
+      $('mp-host').value = srv.host;
+      $('mp-port').value = srv.port;
+      $('mp-version').value = srv.version || 'auto';
+      connectMultiplayer(srv.host, srv.port, srv.version || 'auto');
+    });
+    row.querySelector('[data-action="ping"]').addEventListener('click', () => pingServerEntry(idx));
+    row.querySelector('[data-action="del"]').addEventListener('click', () => {
+      savedServers.splice(idx, 1);
+      saveServers(savedServers);
+      renderServerList();
+    });
+    container.appendChild(row);
+  });
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function pingServer(host, port, version) {
+  const qs = new URLSearchParams({ host, port: String(port || 25565), version: version || 'auto' });
+  const res = await fetch(`/api/ping?${qs.toString()}`);
+  const ct = res.headers.get('content-type') || '';
+  if (!res.ok || !ct.includes('application/json')) {
+    throw new Error(`Không thể truy cập /api/ping (HTTP ${res.status}). Hãy đảm bảo server CraftWeb đang chạy trực tiếp.`);
+  }
+  return res.json();
+}
+
+async function pingServerEntry(idx) {
+  const srv = savedServers[idx];
+  if (!srv) return;
+  srv._ping = null;
+  renderServerList();
+  try {
+    const info = await pingServer(srv.host, srv.port, srv.version);
+    srv._ping = info;
+  } catch (err) {
+    srv._ping = { online: false, error: err.message };
+  }
+  renderServerList();
+}
+
+// Real Minecraft Bridge Connection (WebSocket primary + automatic HTTP long-poll fallback)
+function isBridgeReady() {
+  return (
+    (state.bridgeMode === 'ws' && state.ws?.readyState === 1) ||
+    (state.bridgeMode === 'http' && Boolean(state.httpSid))
+  );
+}
+
+function flushHttpSendQueue() {
+  state.httpSendTimer = null;
+  if (state.bridgeMode !== 'http' || !state.httpSid || state.httpSendQueue.length === 0) return;
+  const batch = state.httpSendQueue.splice(0, 20);
+  const sid = state.httpSid;
+  fetch('/api/bridge/send', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sid, messages: batch }),
+  }).catch(() => {});
+}
+
+function bridgeSend(payload) {
+  if (state.bridgeMode === 'ws' && state.ws?.readyState === 1) {
+    state.ws.send(JSON.stringify(payload));
+    return true;
+  }
+  if (state.bridgeMode === 'http' && state.httpSid) {
+    state.httpSendQueue.push(payload);
+    // Flush non-move messages immediately, batch move packets lightly for smoothness
+    if (payload.type !== 'move') {
+      if (state.httpSendTimer) clearTimeout(state.httpSendTimer);
+      flushHttpSendQueue();
+    } else if (!state.httpSendTimer) {
+      state.httpSendTimer = setTimeout(flushHttpSendQueue, 45);
+    }
+    return true;
+  }
+  return false;
+}
+
+function disconnectWsQuietly() {
+  if (state.ws) {
+    const old = state.ws;
+    state.ws = null;
+    try {
+      old.close();
+    } catch {
+      // ignore
+    }
+  }
+  if (state.httpSendTimer) {
+    clearTimeout(state.httpSendTimer);
+    state.httpSendTimer = null;
+  }
+  state.httpSendQueue = [];
+  if (state.httpPollAbort) {
+    try {
+      state.httpPollAbort.abort();
+    } catch {
+      // ignore
+    }
+    state.httpPollAbort = null;
+  }
+  if (state.httpSid) {
+    const oldSid = state.httpSid;
+    state.httpSid = null;
+    fetch('/api/bridge/close', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sid: oldSid }),
+    }).catch(() => {});
+  }
+  state.bridgeMode = 'none';
+}
+
+function decodeSectionRle(rle, palette) {
+  const blockIds = new Uint8Array(16 * 16 * 16);
+  const mappedPalette = palette.map((name) => resolveMcBlockId(name));
+  let offset = 0;
+  for (let i = 0; i < rle.length; i += 2) {
+    const pid = rle[i];
+    const count = rle[i + 1];
+    const bid = mappedPalette[pid] ?? 0;
+    for (let k = 0; k < count && offset < blockIds.length; k++) {
+      blockIds[offset++] = bid;
+    }
+  }
+  return blockIds;
+}
+
+async function startHttpBridgeFallback(connectPayload) {
+  $('connecting-message').textContent = 'WebSocket bị chặn — đang tự chuyển sang cầu nối HTTP...';
+  try {
+    const res = await fetch('/api/bridge/open', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ connect: connectPayload }),
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok || !ct.includes('application/json')) {
+      throw new Error(`Proxy/máy chủ từ chối /api/bridge/open (HTTP ${res.status}).`);
+    }
+    const data = await res.json();
+    if (!data.ok || !data.sid) {
+      throw new Error(data.error || 'Không tạo được phiên cầu nối HTTP.');
+    }
+
+    state.bridgeMode = 'http';
+    state.httpSid = data.sid;
+    const sid = data.sid;
+    runHttpPollLoop(sid);
+  } catch (err) {
+    showConnectingError(
+      `Không thể kết nối cầu nối CraftWeb (cả WebSocket lẫn HTTP đều thất bại: ${err.message}). Nếu bạn đang xem trong trình duyệt preview bị giới hạn proxy, hãy mở http://localhost:3000 trực tiếp trên trình duyệt máy/điện thoại.`
+    );
+  }
+}
+
+async function runHttpPollLoop(sid) {
+  while (state.bridgeMode === 'http' && state.httpSid === sid) {
+    const controller = new AbortController();
+    state.httpPollAbort = controller;
+    try {
+      const res = await fetch(`/api/bridge/poll?sid=${encodeURIComponent(sid)}&wait=1200`, {
+        signal: controller.signal,
+      });
+      if (state.httpSid !== sid) break;
+      if (!res.ok) {
+        if (res.status === 404 && state.mode === 'multiplayer') {
+          returnToMenu('Phiên kết nối cầu nối HTTP đã hết hạn.');
+        } else if (res.status === 404) {
+          showConnectingError('Phiên cầu nối HTTP không tồn tại hoặc đã bị đóng.');
+        }
+        break;
+      }
+      const data = await res.json();
+      if (Array.isArray(data.messages)) {
+        for (const msg of data.messages) {
+          if (state.httpSid !== sid) break;
+          handleBridgeMessage(msg);
+        }
+      }
+      if (data.closed) break;
+    } catch (err) {
+      if (controller.signal.aborted || state.httpSid !== sid) break;
+      await new Promise((r) => setTimeout(r, 450));
+    }
+  }
+}
+
+function connectMultiplayer(rawHost, rawPort, version) {
+  const host = String(rawHost || '').trim();
+  const port = Number(rawPort) || 25565;
+  const username = ($('username-input').value || state.username).trim();
+
+  if (!/^[a-zA-Z0-9_]{3,16}$/.test(username)) {
+    showMpFeedback('Tên người chơi crack phải dài 3–16 ký tự và chỉ gồm chữ cái, số hoặc dấu gạch dưới (_).');
+    return;
+  }
+  if (!host) {
+    showMpFeedback('Vui lòng nhập địa chỉ máy chủ Minecraft.');
+    return;
+  }
+
+  state.username = username;
+  localStorage.setItem(STORAGE_KEYS.username, username);
+  state.lastConnectParams = { host, port, version: version || 'auto' };
+  showMpFeedback('');
+  sound.ensure();
+  sound.playClick();
+  if (isTouchDevice) enterFullscreenLandscape();
+
+  disconnectWsQuietly();
+  showScreen('screen-connecting');
+  $('connecting-title').textContent = `Đang kết nối tới ${host}:${port}`;
+  $('connecting-message').textContent = `Đang mở cầu nối tới server cho tài khoản offline "${username}"...`;
+  $('connecting-error').classList.add('hidden');
+  $('btn-connecting-retry').classList.add('hidden');
+  $('connecting-spinner').classList.remove('hidden');
+
+  const connectPayload = {
+    type: 'connect',
+    host,
+    port,
+    version: version || 'auto',
+    username,
+  };
+
+  let opened = false;
+  let fellBack = false;
+  const fallbackToHttp = () => {
+    if (opened || fellBack) return;
+    fellBack = true;
+    clearTimeout(openTimer);
+    if (state.ws) {
+      const old = state.ws;
+      state.ws = null;
+      try { old.close(); } catch {}
+    }
+    startHttpBridgeFallback(connectPayload);
+  };
+
+  const openTimer = setTimeout(fallbackToHttp, 2500);
+
+  let ws;
+  try {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${location.host}/ws`);
+  } catch {
+    fallbackToHttp();
+    return;
+  }
+
+  state.ws = ws;
+  state.bridgeMode = 'ws';
+
+  ws.addEventListener('open', () => {
+    if (state.ws !== ws || fellBack) return;
+    opened = true;
+    clearTimeout(openTimer);
+    ws.send(JSON.stringify(connectPayload));
+  });
+
+  ws.addEventListener('message', (ev) => {
+    if (state.ws !== ws) return;
+    let msg;
+    try {
+      msg = JSON.parse(ev.data);
+    } catch {
+      return;
+    }
+    handleBridgeMessage(msg);
+  });
+
+  ws.addEventListener('error', () => {
+    if (state.ws !== ws) return;
+    if (!opened) {
+      fallbackToHttp();
+    } else if (state.mode === 'multiplayer') {
+      returnToMenu('Mất kết nối WebSocket tới cầu nối server.');
+    }
+  });
+
+  ws.addEventListener('close', () => {
+    if (state.ws !== ws) return;
+    if (!opened) {
+      fallbackToHttp();
+    } else if (state.mode === 'multiplayer') {
+      returnToMenu('Mất kết nối tới cầu nối server.');
+    }
+  });
+}
+
+function showConnectingError(errText) {
+  $('connecting-spinner').classList.add('hidden');
+  $('connecting-title').textContent = 'Không thể kết nối';
+  $('connecting-error').textContent = errText;
+  $('connecting-error').classList.remove('hidden');
+  $('btn-connecting-retry').classList.toggle('hidden', !state.lastConnectParams);
+}
+
+function handleBridgeMessage(msg) {
+  switch (msg.type) {
+    case 'status':
+      $('connecting-message').textContent = msg.message || 'Đang kết nối...';
+      break;
+    case 'error':
+      if (state.mode === 'multiplayer') {
+        addChatLine(`[Lỗi] ${msg.message}`, 'error');
+      } else {
+        showConnectingError(msg.message);
+      }
+      break;
+    case 'joined':
+      state.mode = 'multiplayer';
+      state.serverInfo = {
+        host: msg.host,
+        port: msg.port,
+        version: msg.version,
+      };
+      state.mpGamemode = msg.gamemode || 'survival';
+      state.health = msg.health ?? 20;
+      state.food = msg.food ?? 20;
+      state.dead = false;
+      state.paused = false;
+      state.chatOpen = false;
+      state.inventoryOpen = false;
+      player.canFly = msg.gamemode === 'creative' || msg.gamemode === 'spectator';
+      player.flying = false;
+
+      world.clear();
+      entities.clear();
+      player.reset(msg.position.x, msg.position.y, msg.position.z, msg.yaw || 0, msg.pitch || 0);
+      showScreen(null);
+      $('hud').classList.remove('hidden');
+      $('touch-controls').classList.add('active');
+      $('chat-messages').innerHTML = '';
+      const modeTag = state.bridgeMode === 'http' ? 'HTTP Bridge' : 'WebSocket';
+      addChatLine(`Đã vào server ${msg.host}:${msg.port} (MC ${msg.version}, ${modeTag}) với tài khoản crack "${msg.username}".`, 'system');
+      addChatLine('Nếu server yêu cầu đăng nhập (AuthMe), mở chat và gõ /register hoặc /login.', 'system');
+      updateModeBadge();
+      renderHotbar();
+      renderVitals();
+      bridgeSend({ type: 'set_radius', radius: state.renderRadius });
+      $('mob-fly')?.classList.toggle('hidden', !player.canFly);
+      requestLock();
+      break;
+    case 'chunk_section': {
+      const ids = decodeSectionRle(msg.rle, msg.palette);
+      world.setSectionData(msg.cx, msg.sy, msg.cz, ids);
+      break;
+    }
+    case 'chunk_unload':
+      world.unloadChunkColumn(msg.cx, msg.cz);
+      break;
+    case 'block_update':
+      world.setBlock(msg.x, msg.y, msg.z, resolveMcBlockId(msg.name));
+      break;
+    case 'teleport':
+      player.reset(msg.position.x, msg.position.y, msg.position.z, msg.yaw ?? player.yaw, msg.pitch ?? player.pitch);
+      break;
+    case 'dimension_change':
+      world.clear();
+      entities.clear();
+      addChatLine(`Đã chuyển chiều không gian: ${msg.dimension}`, 'system');
+      break;
+    case 'gamemode':
+      state.mpGamemode = msg.gamemode;
+      player.canFly = msg.gamemode === 'creative' || msg.gamemode === 'spectator';
+      if (!player.canFly) player.flying = false;
+      renderVitals();
+      break;
+    case 'entities':
+      entities.sync(msg.list || []);
+      break;
+    case 'players':
+      state.playerList = msg.list || [];
+      renderTabList();
+      break;
+    case 'inventory':
+      if (Array.isArray(msg.hotbar)) {
+        state.hotbar = msg.hotbar.map((it) =>
+          it ? { id: resolveMcBlockId(it.name), count: it.count, displayName: it.displayName } : { id: 0, count: 0 }
+        );
+        if (Number.isInteger(msg.heldSlot)) state.heldSlot = msg.heldSlot;
+        renderHotbar();
+      }
+      break;
+    case 'chat':
+      addChatLine(msg.text, msg.system ? 'system' : 'normal');
+      break;
+    case 'vitals':
+      state.health = msg.health ?? state.health;
+      state.food = msg.food ?? state.food;
+      renderVitals();
+      break;
+    case 'xp':
+      state.xpLevel = msg.level ?? 0;
+      state.xpProgress = msg.progress ?? 0;
+      renderVitals();
+      break;
+    case 'time':
+      state.timeOfDay = msg.timeOfDay ?? state.timeOfDay;
+      break;
+    case 'death':
+      state.dead = true;
+      exitLock();
+      showScreen('screen-death');
+      break;
+    case 'disconnected':
+      if (state.mode === 'multiplayer') {
+        returnToMenu(msg.reason || 'Đã rời máy chủ.');
+      } else {
+        showConnectingError(msg.reason || 'Không thể kết nối tới máy chủ.');
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+function returnToMenu(feedbackMsg = '') {
+  disconnectWsQuietly();
+  exitLock();
+  state.mode = 'menu';
+  state.paused = false;
+  state.chatOpen = false;
+  state.inventoryOpen = false;
+  state.dead = false;
+  state.serverInfo = null;
+  $('hud').classList.add('hidden');
+  $('touch-controls').classList.remove('active');
+  $('tab-list').classList.add('hidden');
+  buildLocalWorld(2026);
+
+  if (feedbackMsg) {
+    showScreen('screen-multiplayer');
+    renderServerList();
+    showMpFeedback(feedbackMsg, true);
+  } else {
+    showScreen('screen-title');
+  }
+}
+
+// Pointer Lock helpers
+function requestLock() {
+  if (state.paused || state.chatOpen || state.inventoryOpen || state.dead || state.mode === 'menu') return;
+  try {
+    canvas.focus();
+    canvas.requestPointerLock?.();
+  } catch {
+    // Fallback drag-look stays active automatically
+  }
+}
+
+function exitLock() {
+  try {
+    if (document.pointerLockElement) document.exitPointerLock?.();
+  } catch {
+    // ignore
+  }
+}
+
+document.addEventListener('pointerlockchange', () => {
+  state.pointerLocked = document.pointerLockElement === canvas;
+  $('lock-hint').classList.toggle('hidden', state.pointerLocked || state.mode === 'menu');
+});
+
+// Chat / Commands
+function toggleChat(open, prefill = '') {
+  state.chatOpen = open;
+  $('chat-wrap').classList.toggle('open', open);
+  $('chat-input-row').classList.toggle('hidden', !open);
+  $('chat-quick').classList.toggle('hidden', !open);
+  if (open) {
+    exitLock();
+    const input = $('chat-input');
+    input.value = prefill;
+    input.focus();
+  } else {
+    $('chat-input').blur();
+    if (!state.paused && !state.inventoryOpen && !state.dead && state.mode !== 'menu') {
+      requestLock();
+    }
+  }
+}
+
+function submitChat(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return;
+  state.chatHistory.unshift(text);
+  state.chatHistIdx = -1;
+
+  if (state.mode === 'multiplayer') {
+    bridgeSend({ type: 'chat', text });
+    return;
+  }
+
+  // Singleplayer built-in commands
+  if (text.startsWith('/')) {
+    const parts = text.slice(1).split(/\s+/);
+    const cmd = parts[0].toLowerCase();
+    if (cmd === 'help') {
+      addChatLine('Lệnh: /time set day|night | /gamemode creative|survival | /tp x y z | /clear', 'system');
+    } else if (cmd === 'time' && parts[1] === 'set') {
+      state.timeOfDay = parts[2] === 'night' ? 18000 : parts[2] === 'sunset' ? 12500 : 6000;
+      addChatLine(`Đã đổi thời gian sang ${parts[2] || 'day'}.`, 'system');
+    } else if (cmd === 'gamemode') {
+      const m = (parts[1] || '').toLowerCase();
+      if (m === 'creative' || m === '1' || m === 'c') {
+        state.spGamemode = 'creative';
+        player.canFly = true;
+      } else {
+        state.spGamemode = 'survival';
+        player.canFly = false;
+        player.flying = false;
+      }
+      updateModeBadge();
+      renderVitals();
+      addChatLine(`Đã chuyển sang chế độ ${state.spGamemode === 'creative' ? 'Sáng tạo' : 'Sinh tồn'}.`, 'system');
+    } else if (cmd === 'tp' && parts.length >= 4) {
+      const x = Number(parts[1]);
+      const y = Number(parts[2]);
+      const z = Number(parts[3]);
+      if ([x, y, z].every(Number.isFinite)) {
+        player.reset(x, y, z, player.yaw, player.pitch);
+        addChatLine(`Đã dịch chuyển tới ${x}, ${y}, ${z}.`, 'system');
+      }
+    } else if (cmd === 'clear') {
+      $('chat-messages').innerHTML = '';
+    } else {
+      addChatLine(`Không rõ lệnh: ${text}. Gõ /help để xem danh sách.`, 'error');
+    }
+  } else {
+    addChatLine(`<${state.username}> ${text}`);
+  }
+}
+
+function toggleInventory(open) {
+  if (state.mode === 'menu' || state.dead) return;
+  state.inventoryOpen = open;
+  if (open) {
+    exitLock();
+    renderInventory();
+    showScreen('screen-inventory');
+  } else {
+    showScreen(null);
+    requestLock();
+  }
+}
+
+function togglePause(open) {
+  if (state.mode === 'menu' || state.dead) return;
+  state.paused = open;
+  if (open) {
+    exitLock();
+    showScreen('screen-pause');
+  } else {
+    showScreen(null);
+    requestLock();
+  }
+}
+
+// Block breaking / placing
+function breakTargetBlock() {
+  const hit = state.currentTarget;
+  if (!hit) return;
+  player.triggerSwing();
+  const def = getBlockDef(hit.id);
+
+  if (state.mode === 'multiplayer') {
+    if (bridgeSend({ type: 'dig', x: hit.x, y: hit.y, z: hit.z })) {
+      sound.playBreak(def.sound || 'stone');
+      particles.burst(hit.x, hit.y, hit.z, hit.id, 8);
+    }
+    return;
+  }
+
+  if (state.spGamemode === 'survival' && hit.id === 5) return; // bedrock unbreakable
+  world.setBlock(hit.x, hit.y, hit.z, 0);
+  particles.burst(hit.x, hit.y, hit.z, hit.id, 12);
+  sound.playBreak(def.sound || 'stone');
+}
+
+function placeTargetBlock() {
+  const hit = state.currentTarget;
+  if (!hit) return;
+  player.triggerSwing();
+
+  if (state.mode === 'multiplayer') {
+    if (bridgeSend({
+      type: 'place',
+      x: hit.x,
+      y: hit.y,
+      z: hit.z,
+      faceX: hit.normal[0],
+      faceY: hit.normal[1],
+      faceZ: hit.normal[2],
+    })) {
+      sound.playPlace('stone');
+    }
+    return;
+  }
+
+  const slot = state.hotbar[state.heldSlot];
+  if (!slot || slot.id === 0) return;
+  const tx = hit.x + hit.normal[0];
+  const ty = hit.y + hit.normal[1];
+  const tz = hit.z + hit.normal[2];
+  if (world.getBlock(tx, ty, tz) !== 0 && !getBlockDef(world.getBlock(tx, ty, tz)).liquid) return;
+  if (getBlockDef(slot.id).solid && player.intersectsBlock(tx, ty, tz)) return;
+
+  world.setBlock(tx, ty, tz, slot.id);
+  sound.playPlace(getBlockDef(slot.id).sound || 'stone');
+}
+
+// Event Listeners — Menus & Buttons
+$('btn-singleplayer').addEventListener('click', startSingleplayer);
+$('btn-sp-mode').addEventListener('click', () => {
+  state.spGamemode = state.spGamemode === 'creative' ? 'survival' : 'creative';
+  $('btn-sp-mode').textContent = `Chế độ: ${state.spGamemode === 'creative' ? 'Sáng tạo' : 'Sinh tồn'}`;
+  sound.playClick();
+});
+$('btn-toggle-audio-menu').addEventListener('click', () => setAudioEnabled(!sound.enabled));
+$('btn-pause-audio').addEventListener('click', () => setAudioEnabled(!sound.enabled));
+
+$('btn-multiplayer').addEventListener('click', () => {
+  sound.playClick();
+  showScreen('screen-multiplayer');
+  renderServerList();
+  showMpFeedback('');
+});
+$('btn-mp-back').addEventListener('click', () => {
+  sound.playClick();
+  showScreen('screen-title');
+});
+$('btn-mp-connect').addEventListener('click', () => {
+  connectMultiplayer($('mp-host').value, $('mp-port').value, $('mp-version').value);
+});
+$('btn-mp-ping').addEventListener('click', async () => {
+  const host = $('mp-host').value.trim();
+  const port = Number($('mp-port').value) || 25565;
+  const version = $('mp-version').value;
+  if (!host) return showMpFeedback('Vui lòng nhập địa chỉ máy chủ trước khi ping.');
+  showMpFeedback(`Đang ping ${host}:${port}...`, false);
+  try {
+    const info = await pingServer(host, port, version);
+    if (info.online) {
+      showMpFeedback(
+        `Online (${info.latency ?? '?'}ms) • ${info.playersOnline}/${info.playersMax} người chơi • ${info.version} • ${info.motd || 'Không có MOTD'}`,
+        false
+      );
+    } else {
+      showMpFeedback(`Offline: ${info.error || 'Không phản hồi'}`, true);
+    }
+  } catch (err) {
+    showMpFeedback(`Lỗi ping: ${err.message}`, true);
+  }
+});
+$('btn-mp-save').addEventListener('click', () => {
+  const host = $('mp-host').value.trim();
+  const port = Number($('mp-port').value) || 25565;
+  const version = $('mp-version').value;
+  if (!host) return showMpFeedback('Vui lòng nhập địa chỉ máy chủ.');
+  savedServers.push({ name: host, host, port, version });
+  saveServers(savedServers);
+  renderServerList();
+  showMpFeedback(`Đã lưu ${host}:${port} vào danh sách.`, false);
+});
+$('btn-mp-refresh-all').addEventListener('click', () => {
+  savedServers.forEach((_, idx) => pingServerEntry(idx));
+});
+
+$('btn-connecting-cancel').addEventListener('click', () => {
+  disconnectWsQuietly();
+  showScreen('screen-multiplayer');
+  renderServerList();
+});
+
+$('btn-inv-close').addEventListener('click', () => toggleInventory(false));
+$('btn-resume').addEventListener('click', () => togglePause(false));
+$('btn-disconnect').addEventListener('click', () => returnToMenu());
+$('btn-pause-gamemode').addEventListener('click', () => {
+  state.spGamemode = state.spGamemode === 'creative' ? 'survival' : 'creative';
+  player.canFly = state.spGamemode === 'creative';
+  if (!player.canFly) player.flying = false;
+  updateModeBadge();
+  renderVitals();
+  sound.playClick();
+});
+$('btn-connecting-retry')?.addEventListener('click', () => {
+  if (state.lastConnectParams) {
+    const p = state.lastConnectParams;
+    connectMultiplayer(p.host, p.port, p.version);
+  }
+});
+
+$('btn-pause-respawn').addEventListener('click', () => {
+  if (state.mode === 'multiplayer') {
+    bridgeSend({ type: 'chat', text: '/spawn' });
+  } else {
+    const sy = getTerrainHeight(0, 0, 2026) + 2;
+    player.reset(0.5, sy, 0.5);
+  }
+  togglePause(false);
+});
+$('btn-respawn-death').addEventListener('click', () => {
+  state.dead = false;
+  if (state.mode === 'multiplayer') {
+    bridgeSend({ type: 'respawn' });
+  } else {
+    player.reset(0.5, getTerrainHeight(0, 0, 2026) + 2, 0.5);
+  }
+  showScreen(null);
+  requestLock();
+});
+$('btn-death-menu').addEventListener('click', () => returnToMenu());
+
+$('setting-radius').addEventListener('input', (e) => {
+  state.renderRadius = Number(e.target.value);
+  scene.fog.near = state.renderRadius * 9;
+  scene.fog.far = state.renderRadius * 18;
+  if (state.mode === 'multiplayer') {
+    bridgeSend({ type: 'set_radius', radius: state.renderRadius });
+  }
+});
+$('setting-sens').addEventListener('input', (e) => {
+  player.sensitivity = Number(e.target.value) / 10000;
+});
+
+document.querySelectorAll('.chat-chip').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const input = $('chat-input');
+    input.value = btn.dataset.cmd;
+    input.focus();
+  });
+});
+
+// Keyboard Controls
+window.addEventListener('keydown', (e) => {
+  if (state.chatOpen) {
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      toggleChat(false);
+    } else if (e.code === 'Enter') {
+      e.preventDefault();
+      submitChat($('chat-input').value);
+      toggleChat(false);
+    } else if (e.code === 'ArrowUp' && state.chatHistory.length > 0) {
+      e.preventDefault();
+      state.chatHistIdx = Math.min(state.chatHistory.length - 1, state.chatHistIdx + 1);
+      $('chat-input').value = state.chatHistory[state.chatHistIdx];
+    } else if (e.code === 'ArrowDown') {
+      e.preventDefault();
+      state.chatHistIdx = Math.max(-1, state.chatHistIdx - 1);
+      $('chat-input').value = state.chatHistIdx >= 0 ? state.chatHistory[state.chatHistIdx] : '';
+    }
+    return;
+  }
+
+  if (state.mode === 'menu' || state.dead) return;
+
+  if (e.code === 'Escape') {
+    e.preventDefault();
+    if (state.inventoryOpen) toggleInventory(false);
+    else togglePause(!state.paused);
+    return;
+  }
+  if (e.code === 'KeyE') {
+    e.preventDefault();
+    if (!state.paused) toggleInventory(!state.inventoryOpen);
+    return;
+  }
+  if (e.code === 'KeyT' && !state.paused && !state.inventoryOpen) {
+    e.preventDefault();
+    toggleChat(true, '');
+    return;
+  }
+  if (e.code === 'Slash' && !state.paused && !state.inventoryOpen) {
+    e.preventDefault();
+    toggleChat(true, '/');
+    return;
+  }
+  if (e.code === 'F3') {
+    e.preventDefault();
+    state.debugOpen = !state.debugOpen;
+    $('hud-debug').classList.toggle('hidden', !state.debugOpen);
+    return;
+  }
+  if (e.code === 'Tab' && state.mode === 'multiplayer') {
+    e.preventDefault();
+    renderTabList();
+    $('tab-list').classList.remove('hidden');
+    return;
+  }
+
+  if (state.paused || state.inventoryOpen) return;
+
+  if (e.code.startsWith('Digit')) {
+    const num = Number(e.code.slice(5));
+    if (num >= 1 && num <= 9) selectHotbarSlot(num - 1);
+  }
+
+  switch (e.code) {
+    case 'KeyW': player.keys.forward = true; break;
+    case 'KeyS': player.keys.back = true; break;
+    case 'KeyA': player.keys.left = true; break;
+    case 'KeyD': player.keys.right = true; break;
+    case 'Space': {
+      e.preventDefault();
+      if (!player.keys.jump) {
+        const now = performance.now();
+        if (now - player.lastSpaceTime < 280 && player.canFly) {
+          const flying = player.toggleFlight();
+          showToast(flying ? 'Đang bay (Double Space / F)' : 'Tắt bay');
+        }
+        player.lastSpaceTime = now;
+      }
+      player.keys.jump = true;
+      break;
+    }
+    case 'ShiftLeft':
+    case 'ShiftRight': player.keys.sneak = true; break;
+    case 'ControlLeft':
+    case 'ControlRight':
+    case 'KeyR': player.keys.sprint = true; break;
+    case 'KeyF': {
+      if (player.canFly) {
+        const flying = player.toggleFlight();
+        showToast(flying ? 'Chế độ bay: Bật' : 'Chế độ bay: Tắt');
+      }
+      break;
+    }
+    default: break;
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Tab') $('tab-list').classList.add('hidden');
+  switch (e.code) {
+    case 'KeyW': player.keys.forward = false; break;
+    case 'KeyS': player.keys.back = false; break;
+    case 'KeyA': player.keys.left = false; break;
+    case 'KeyD': player.keys.right = false; break;
+    case 'Space': player.keys.jump = false; break;
+    case 'ShiftLeft':
+    case 'ShiftRight': player.keys.sneak = false; break;
+    case 'ControlLeft':
+    case 'ControlRight':
+    case 'KeyR': player.keys.sprint = false; break;
+    default: break;
+  }
+});
+
+// Mouse Look & Block Interaction (Pointer Lock + Drag Fallback)
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('mousedown', (e) => {
+  if (state.mode === 'menu' || state.paused || state.chatOpen || state.inventoryOpen || state.dead) return;
+  sound.ensure();
+  if (!state.pointerLocked) {
+    requestLock();
+    state.dragLooking = true;
+    state.lastPointer = { x: e.clientX, y: e.clientY };
+    return;
+  }
+  if (e.button === 0) breakTargetBlock();
+  else if (e.button === 2) placeTargetBlock();
+  else if (e.button === 1 && state.currentTarget) {
+    // Pick block
+    const id = state.currentTarget.id;
+    const found = state.hotbar.findIndex((s) => s.id === id);
+    if (found >= 0) selectHotbarSlot(found);
+    else if (state.mode === 'singleplayer') {
+      state.hotbar[state.heldSlot] = { id, count: 64 };
+      renderHotbar();
+    }
+  }
+});
+
+window.addEventListener('mouseup', () => {
+  state.dragLooking = false;
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (state.mode === 'menu' || state.paused || state.chatOpen || state.inventoryOpen || state.dead) return;
+  if (state.pointerLocked) {
+    player.handleMouseDelta(e.movementX, e.movementY);
+  } else if (state.dragLooking) {
+    const dx = e.clientX - state.lastPointer.x;
+    const dy = e.clientY - state.lastPointer.y;
+    state.lastPointer = { x: e.clientX, y: e.clientY };
+    player.handleMouseDelta(dx, dy);
+  }
+});
+
+window.addEventListener('wheel', (e) => {
+  if (state.mode === 'menu' || state.paused || state.chatOpen || state.inventoryOpen) return;
+  selectHotbarSlot(state.heldSlot + (e.deltaY > 0 ? 1 : -1));
+}, { passive: true });
+
+// Fullscreen + Landscape Orientation Helpers (Mobile optimized)
+async function enterFullscreenLandscape() {
+  const el = document.documentElement;
+  try {
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+      if (el.requestFullscreen) {
+        await el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+      } else if (el.webkitRequestFullscreen) {
+        el.webkitRequestFullscreen();
+      }
+    }
+  } catch {
+    // ignore fullscreen restriction
+  }
+  try {
+    if (screen.orientation?.lock) {
+      await screen.orientation.lock('landscape').catch(() => {});
+    }
+  } catch {
+    // iOS Safari / restricted webviews may disallow orientation.lock
+  }
+  setTimeout(updateViewportLayout, 180);
+}
+
+function updateViewportLayout() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+
+  const isPortrait = h > w && (isTouchDevice || w < 900);
+  const overlay = $('rotate-overlay');
+  if (overlay) {
+    overlay.classList.toggle('hidden', !isPortrait || state.rotateDismissed);
+  }
+}
+
+$('btn-rotate-fullscreen')?.addEventListener('click', async () => {
+  sound.ensure();
+  sound.playClick();
+  await enterFullscreenLandscape();
+  // If browser still blocks locking portrait -> landscape, keep overlay dismissible
+  setTimeout(updateViewportLayout, 250);
+});
+$('btn-rotate-dismiss')?.addEventListener('click', () => {
+  state.rotateDismissed = true;
+  updateViewportLayout();
+});
+
+['btn-fullscreen-title', 'btn-mp-fs', 'btn-pause-fs', 'mob-fs'].forEach((id) => {
+  $(id)?.addEventListener('click', () => {
+    sound.ensure();
+    sound.playClick();
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      (document.exitFullscreen || document.webkitExitFullscreen)?.call(document)?.catch?.(() => {});
+    } else {
+      enterFullscreenLandscape();
+    }
+  });
+});
+
+// Mobile Top-Right Quick Action Bar
+$('mob-chat')?.addEventListener('click', () => {
+  if (state.mode === 'menu' || state.dead) return;
+  toggleChat(!state.chatOpen, '');
+});
+$('mob-inv')?.addEventListener('click', () => {
+  if (state.mode === 'menu' || state.dead) return;
+  toggleInventory(!state.inventoryOpen);
+});
+$('mob-fly')?.addEventListener('click', () => {
+  if (!player.canFly) return;
+  const flying = player.toggleFlight();
+  showToast(flying ? 'Chế độ bay: Bật' : 'Chế độ bay: Tắt');
+});
+$('mob-menu')?.addEventListener('click', () => {
+  if (state.mode === 'menu' || state.dead) return;
+  togglePause(!state.paused);
+});
+$('chat-send-btn')?.addEventListener('click', () => {
+  submitChat($('chat-input').value);
+  toggleChat(false);
+});
+
+// Virtual Floating Analog Joystick (smooth 360° movement + outer-ring auto-sprint)
+const joyBase = $('joy-base');
+const joyStick = $('joy-stick');
+let joyTouchId = null;
+
+function resetJoystick() {
+  joyTouchId = null;
+  player.analogMove.x = 0;
+  player.analogMove.z = 0;
+  player.analogSprint = false;
+  if (joyStick) joyStick.style.transform = 'translate(0px, 0px)';
+  joyBase?.classList.remove('sprinting');
+}
+
+function updateJoystickFromTouch(touch) {
+  if (!joyBase || !joyStick) return;
+  const rect = joyBase.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const maxR = rect.width * 0.4;
+  let dx = touch.clientX - cx;
+  let dy = touch.clientY - cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist > maxR) {
+    dx = (dx / dist) * maxR;
+    dy = (dy / dist) * maxR;
+  }
+  joyStick.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+
+  const normX = dx / maxR;
+  const normY = -dy / maxR; // up on screen = forward (+z)
+  const mag = Math.hypot(normX, normY);
+  const deadzone = 0.14;
+  if (mag < deadzone) {
+    player.analogMove.x = 0;
+    player.analogMove.z = 0;
+    player.analogSprint = false;
+    joyBase.classList.remove('sprinting');
+  } else {
+    player.analogMove.x = normX;
+    player.analogMove.z = normY;
+    const isSprint = mag > 0.84 && normY > 0.45;
+    player.analogSprint = isSprint;
+    joyBase.classList.toggle('sprinting', isSprint);
+  }
+}
+
+joyBase?.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  sound.ensure();
+  if (joyTouchId === null && e.changedTouches.length > 0) {
+    const t = e.changedTouches[0];
+    joyTouchId = t.identifier;
+    updateJoystickFromTouch(t);
+  }
+}, { passive: false });
+joyBase?.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  for (const t of e.changedTouches) {
+    if (t.identifier === joyTouchId) {
+      updateJoystickFromTouch(t);
+    }
+  }
+}, { passive: false });
+const onJoyEnd = (e) => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === joyTouchId) resetJoystick();
+  }
+};
+joyBase?.addEventListener('touchend', onJoyEnd, { passive: true });
+joyBase?.addEventListener('touchcancel', onJoyEnd, { passive: true });
+
+// Sneak / Fly-Down toggle pill
+const sneakBtn = $('touch-sneak');
+sneakBtn?.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  if (player.flying) {
+    player.keys.sneak = true;
+    sneakBtn.classList.add('active');
+  } else {
+    player.keys.sneak = !player.keys.sneak;
+    sneakBtn.classList.toggle('active', player.keys.sneak);
+    showToast(player.keys.sneak ? 'Đang cúi' : 'Đứng thẳng');
+  }
+}, { passive: false });
+sneakBtn?.addEventListener('touchend', (e) => {
+  e.stopPropagation();
+  if (player.flying) {
+    player.keys.sneak = false;
+    sneakBtn.classList.remove('active');
+  }
+}, { passive: true });
+
+// Jump button (double-tap toggles creative flight!)
+let lastTouchJumpTap = 0;
+const jumpBtn = $('touch-jump');
+jumpBtn?.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  sound.ensure();
+  const now = performance.now();
+  if (now - lastTouchJumpTap < 300 && player.canFly) {
+    const flying = player.toggleFlight();
+    showToast(flying ? 'Chế độ bay: Bật' : 'Chế độ bay: Tắt');
+  }
+  lastTouchJumpTap = now;
+  player.keys.jump = true;
+  jumpBtn.classList.add('pressed');
+}, { passive: false });
+const onJumpEnd = (e) => {
+  e.stopPropagation();
+  player.keys.jump = false;
+  jumpBtn?.classList.remove('pressed');
+};
+jumpBtn?.addEventListener('touchend', onJumpEnd, { passive: true });
+jumpBtn?.addEventListener('touchcancel', onJumpEnd, { passive: true });
+
+// Hold-to-mine and tap/hold-to-place buttons
+let breakHoldTimer = null;
+let placeHoldTimer = null;
+const breakBtn = $('touch-break');
+const placeBtn = $('touch-place');
+
+breakBtn?.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  sound.ensure();
+  breakBtn.classList.add('pressed');
+  breakTargetBlock();
+  clearInterval(breakHoldTimer);
+  breakHoldTimer = setInterval(breakTargetBlock, 240);
+}, { passive: false });
+const stopBreakHold = () => {
+  clearInterval(breakHoldTimer);
+  breakHoldTimer = null;
+  breakBtn?.classList.remove('pressed');
+};
+breakBtn?.addEventListener('touchend', stopBreakHold, { passive: true });
+breakBtn?.addEventListener('touchcancel', stopBreakHold, { passive: true });
+
+placeBtn?.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  sound.ensure();
+  placeBtn.classList.add('pressed');
+  placeTargetBlock();
+  clearInterval(placeHoldTimer);
+  placeHoldTimer = setInterval(placeTargetBlock, 280);
+}, { passive: false });
+const stopPlaceHold = () => {
+  clearInterval(placeHoldTimer);
+  placeHoldTimer = null;
+  placeBtn?.classList.remove('pressed');
+};
+placeBtn?.addEventListener('touchend', stopPlaceHold, { passive: true });
+placeBtn?.addEventListener('touchcancel', stopPlaceHold, { passive: true });
+
+// Independent multi-touch camera look on canvas (works simultaneously with joystick & buttons!)
+let touchLookId = null;
+let touchLast = { x: 0, y: 0 };
+canvas.addEventListener('touchstart', (e) => {
+  if (state.mode === 'menu' || state.paused || state.chatOpen || state.inventoryOpen || state.dead) return;
+  sound.ensure();
+  for (const t of e.changedTouches) {
+    if (touchLookId === null && t.identifier !== joyTouchId) {
+      touchLookId = t.identifier;
+      touchLast = { x: t.clientX, y: t.clientY };
+      break;
+    }
+  }
+}, { passive: true });
+canvas.addEventListener('touchmove', (e) => {
+  if (state.mode === 'menu' || state.paused || state.chatOpen || state.inventoryOpen || state.dead) return;
+  for (const t of e.changedTouches) {
+    if (t.identifier === touchLookId) {
+      e.preventDefault();
+      player.handleMouseDelta((t.clientX - touchLast.x) * 1.9, (t.clientY - touchLast.y) * 1.9);
+      touchLast = { x: t.clientX, y: t.clientY };
+      break;
+    }
+  }
+}, { passive: false });
+const endTouchLook = (e) => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === touchLookId) {
+      touchLookId = null;
+      break;
+    }
+  }
+};
+canvas.addEventListener('touchend', endTouchLook, { passive: true });
+canvas.addEventListener('touchcancel', endTouchLook, { passive: true });
+
+window.addEventListener('resize', updateViewportLayout);
+window.addEventListener('orientationchange', () => setTimeout(updateViewportLayout, 180));
+updateViewportLayout();
+
+// Sky & day/night cycle update
+function updateSky(dt) {
+  if (state.mode === 'singleplayer' && !state.paused) {
+    state.timeOfDay = (state.timeOfDay + dt * 22) % 24000;
+  }
+  const t = ((state.timeOfDay % 24000) + 24000) % 24000;
+  const angle = ((t - 6000) / 24000) * Math.PI * 2;
+  const sunHeight = Math.cos(angle);
+  const dayFactor = Math.max(0, Math.min(1, (sunHeight + 0.25) / 0.85));
+
+  const dayColor = new THREE.Color(0x88c0f0);
+  const sunsetColor = new THREE.Color(0xe69560);
+  const nightColor = new THREE.Color(0x131b2e);
+
+  let skyColor;
+  if (sunHeight > 0.22) {
+    skyColor = dayColor.clone();
+  } else if (sunHeight > -0.22) {
+    const f = (sunHeight + 0.22) / 0.44;
+    skyColor = nightColor.clone().lerp(sunsetColor, Math.sin(f * Math.PI)).lerp(dayColor, f * 0.85);
+  } else {
+    skyColor = nightColor.clone();
+  }
+
+  scene.background.copy(skyColor);
+  scene.fog.color.copy(skyColor);
+  sunLight.intensity = 0.3 + dayFactor * 1.1;
+  hemiLight.intensity = 0.45 + dayFactor * 1.0;
+
+  const anchor = camera.position;
+  sunMesh.position.set(
+    anchor.x + Math.sin(angle) * 95,
+    anchor.y + Math.cos(angle) * 95,
+    anchor.z - 25
+  );
+  moonMesh.position.set(
+    anchor.x - Math.sin(angle) * 95,
+    anchor.y - Math.cos(angle) * 95,
+    anchor.z - 25
+  );
+  sunLight.position.copy(sunMesh.position);
+
+  cloudGroup.position.x = (cloudGroup.position.x + dt * 0.8) % 64;
+}
+
+// Main Animation Loop
+let lastTime = performance.now();
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+
+  // Rebuild dirty voxel sections incrementally
+  world.rebuildDirty(state.mode === 'multiplayer' ? 6 : 10, camera.position);
+  particles.update(dt);
+  entities.update(dt);
+
+  if (state.mode === 'menu') {
+    state.panoramaAngle += dt * 0.08;
+    const rad = 28;
+    const baseY = getTerrainHeight(0, 0, 2026) + 15;
+    camera.position.set(Math.cos(state.panoramaAngle) * rad, baseY, Math.sin(state.panoramaAngle) * rad);
+    camera.lookAt(4, baseY - 12, -4);
+    handGroup.visible = false;
+    highlightBox.visible = false;
+    updateSky(dt);
+    renderer.render(scene, camera);
+    return;
+  }
+
+  const frozen = state.paused || state.chatOpen || state.inventoryOpen || state.dead;
+  player.update(dt, frozen);
+
+  // Sync position to real MC server bridge (~15Hz on WS, ~10Hz batched on HTTP fallback)
+  const moveInterval = state.bridgeMode === 'http' ? 95 : 65;
+  if (state.mode === 'multiplayer' && isBridgeReady() && now - state.lastMoveSend >= moveInterval) {
+    state.lastMoveSend = now;
+    bridgeSend({
+      type: 'move',
+      x: player.pos.x,
+      y: player.pos.y,
+      z: player.pos.z,
+      yaw: player.yaw,
+      pitch: player.pitch,
+      onGround: player.onGround,
+    });
+  }
+
+  // Camera + walk bob + sprint FOV
+  const eye = player.getEyePosition();
+  const bobAmp = player.onGround && Math.hypot(player.vel.x, player.vel.z) > 0.8 ? 0.045 : 0;
+  camera.position.set(eye.x, eye.y + Math.sin(player.walkPhase * 2) * bobAmp, eye.z);
+  camera.rotation.y = player.yaw;
+  camera.rotation.x = player.pitch;
+
+  const targetFov = player.sprinting ? 80 : 72;
+  if (Math.abs(camera.fov - targetFov) > 0.1) {
+    camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8);
+    camera.updateProjectionMatrix();
+  }
+
+  // Hand swing & bob
+  handGroup.visible = true;
+  const sw = Math.sin(player.swingTime * Math.PI);
+  handGroup.position.set(
+    0.46 + Math.cos(player.walkPhase) * 0.018 * (bobAmp > 0 ? 1 : 0),
+    -0.38 + Math.abs(Math.sin(player.walkPhase)) * 0.02 * (bobAmp > 0 ? 1 : 0) + sw * 0.1,
+    -0.62 - sw * 0.14
+  );
+  handGroup.rotation.set(-sw * 0.75, 0, sw * 0.25);
+
+  // Raycast target block
+  state.currentTarget = raycastVoxel(world, eye, player.getLookDirection(), 6);
+  if (state.currentTarget && !frozen) {
+    highlightBox.visible = true;
+    highlightBox.position.set(
+      state.currentTarget.x + 0.5,
+      state.currentTarget.y + 0.5,
+      state.currentTarget.z + 0.5
+    );
+  } else {
+    highlightBox.visible = false;
+  }
+
+  updateSky(dt);
+  renderer.render(scene, camera);
+
+  // HUD coordinates & F3 debug
+  state.fpsFrames++;
+  state.fpsTimer += dt;
+  if (state.fpsTimer >= 0.4) {
+    state.fps = Math.round(state.fpsFrames / state.fpsTimer);
+    state.fpsFrames = 0;
+    state.fpsTimer = 0;
+  }
+
+  const px = player.pos.x.toFixed(1);
+  const py = player.pos.y.toFixed(1);
+  const pz = player.pos.z.toFixed(1);
+  $('hud-pos-mini').textContent = `XYZ: ${px}, ${py}, ${pz}`;
+
+  if (state.debugOpen) {
+    const cx = Math.floor(player.pos.x / 16);
+    const cz = Math.floor(player.pos.z / 16);
+    const dirNames = ['Bắc (-Z)', 'Tây (-X)', 'Nam (+Z)', 'Đông (+X)'];
+    const normYaw = (((-player.yaw * 180) / Math.PI) % 360 + 360) % 360;
+    const facing = dirNames[Math.round(normYaw / 90) % 4];
+    const targetTxt = state.currentTarget
+      ? `${getBlockDef(state.currentTarget.id).name} (${state.currentTarget.x}, ${state.currentTarget.y}, ${state.currentTarget.z})`
+      : 'none';
+    $('hud-debug').textContent =
+      `CraftWeb v1.1 (${state.mode === 'multiplayer' ? (state.bridgeMode === 'http' ? 'HTTP Bridge' : 'WS Bridge') : 'Local Voxel'})\n` +
+      `FPS: ${state.fps} | Tam giác: ${world.triangleCount}\n` +
+      `XYZ: ${px} / ${py} / ${pz}\n` +
+      `Chunk: ${cx}, ${cz} | Hướng: ${facing}\n` +
+      `Nhìn vào: ${targetTxt}\n` +
+      `Section đã nạp: ${world.sections.size} | Đang chờ: ${world.dirtySections.size}`;
+  }
+}
+
+requestAnimationFrame(animate);
