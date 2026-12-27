@@ -102,7 +102,11 @@
           <div class="field-group">
             <label for="mp-version">Phiên bản MC</label>
             <select id="mp-version">
-              <option value="auto">Tự động</option>
+              <option value="auto">Tự động (mới nhất)</option>
+              <option value="26.1">26.1 (Mới nhất)</option>
+              <option value="1.21.11">1.21.11</option>
+              <option value="1.21.8">1.21.8</option>
+              <option value="1.21.5">1.21.5</option>
               <option value="1.21.4">1.21.4</option>
               <option value="1.21.1">1.21.1</option>
               <option value="1.20.4">1.20.4</option>
@@ -238,12 +242,19 @@
     </div>
   </div>
 
+  <!-- Hurt damage flash overlay -->
+  <div id="hurt-flash" style="position:fixed;inset:0;pointer-events:none;z-index:11;background:rgba(200,25,20,0.42);opacity:0;transition:opacity 0.2s;"></div>
+
   <!-- Inventory / Creative Block Picker -->
   <section id="screen-inventory" class="overlay-screen dark hidden">
     <div class="modal-panel">
       <div class="modal-header">
-        <h2 id="inv-title">Kho khối (Chạm để chọn vào ô hotbar)</h2>
+        <h2 id="inv-title">Kho khối (MC 26.1)</h2>
         <button id="btn-inv-close" class="mc-btn small">Đóng (E)</button>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <input id="inv-search" type="text" placeholder="Tìm khối (VD: cherry, copper, wool, glass, diamond...)" autocomplete="off" spellcheck="false" />
+        <span id="inv-count" style="font-size:0.75rem;color:#b4bcb6;white-space:nowrap;"></span>
       </div>
       <div class="modal-body-scroll">
         <div id="inv-grid" class="inv-grid"></div>
@@ -276,6 +287,12 @@
           <button id="btn-pause-gamemode" class="mc-btn small">Sinh tồn / Sáng tạo</button>
           <button id="btn-pause-respawn" class="mc-btn small">Về hồi sinh</button>
         </div>
+        <div class="menu-row">
+          <button id="btn-load-rp" class="mc-btn small" title="Nạp Resource Pack .zip của riêng bạn ngay trên trình duyệt">Nạp Pack (.zip)</button>
+          <button id="btn-reset-rp" class="mc-btn small">Texture mặc định</button>
+        </div>
+        <input id="rp-file-input" type="file" accept=".zip" class="hidden" />
+        <p id="rp-status" style="font-size:0.72rem;color:#b4bcb6;text-align:center;">Texture gốc tự tạo • Hỗ trợ nạp file .zip riêng trên trình duyệt.</p>
         <button id="btn-disconnect" class="mc-btn danger">Rời thế giới / Về menu</button>
       </div>
     </div>

@@ -130,7 +130,7 @@ export class VoxelWorld {
     const key = sectionKey(sx, sy, sz);
     let data = this.sections.get(key);
     if (!data) {
-      data = new Uint8Array(SECTION_SIZE * SECTION_SIZE * SECTION_SIZE);
+      data = new Uint16Array(SECTION_SIZE * SECTION_SIZE * SECTION_SIZE);
       this.sections.set(key, data);
     }
     return data;
@@ -311,15 +311,22 @@ export class VoxelWorld {
     const baseY = sy * 16;
     const baseZ = sz * 16;
 
-    const pushQuad = (buf, verts, u0, v0, u1, v1, normal, shades, flipDiag = false) => {
+    const pushQuad = (buf, verts, u0, v0, u1, v1, normal, shades, flipDiag = false, tintHex = 0) => {
       const start = buf.pos.length / 3;
+      let tr = 1, tg = 1, tb = 1;
+      if (tintHex) {
+        // Approximate sRGB -> linear for vibrant accurate vertex color tinting
+        tr = Math.pow(((tintHex >> 16) & 255) / 255, 1.35);
+        tg = Math.pow(((tintHex >> 8) & 255) / 255, 1.35);
+        tb = Math.pow((tintHex & 255) / 255, 1.35);
+      }
       for (let i = 0; i < 4; i++) {
         const c = verts[i];
         buf.pos.push(c.x, c.y, c.z);
         buf.norm.push(normal[0], normal[1], normal[2]);
         buf.uv.push(c.u === 0 ? u0 : u1, c.v === 0 ? v0 : v1);
         const s = shades[i];
-        buf.col.push(s, s, s);
+        buf.col.push(s * tr, s * tg, s * tb);
       }
       if (flipDiag) {
         buf.idx.push(start + 1, start + 2, start + 3, start + 1, start + 3, start);
@@ -338,11 +345,12 @@ export class VoxelWorld {
 
           const def = getBlockDef(id);
           const wx = baseX + lx;
+          const tint = def.tint || 0;
 
           if (def.cross) {
             const tile = getFaceTileName(id, 'side');
             const { u0, v0, u1, v1 } = getTileUVs(tile);
-            const h = def.name === 'torch' ? 0.72 : 0.92;
+            const h = def.name.includes('torch') || def.name.includes('candle') ? 0.72 : 0.92;
             const d0 = 0.14;
             const d1 = 0.86;
             const sh = [0.95, 0.95, 1.0, 1.0];
@@ -351,13 +359,13 @@ export class VoxelWorld {
               { x: wx + d1, y: wy, z: wz + d1, u: 1, v: 0 },
               { x: wx + d1, y: wy + h, z: wz + d1, u: 1, v: 1 },
               { x: wx + d0, y: wy + h, z: wz + d0, u: 0, v: 1 },
-            ], u0, v0, u1, v1, [0, 1, 0], sh);
+            ], u0, v0, u1, v1, [0, 1, 0], sh, false, tint);
             pushQuad(cross, [
               { x: wx + d1, y: wy, z: wz + d0, u: 0, v: 0 },
               { x: wx + d0, y: wy, z: wz + d1, u: 1, v: 0 },
               { x: wx + d0, y: wy + h, z: wz + d1, u: 1, v: 1 },
               { x: wx + d1, y: wy + h, z: wz + d0, u: 0, v: 1 },
-            ], u0, v0, u1, v1, [0, 1, 0], sh);
+            ], u0, v0, u1, v1, [0, 1, 0], sh, false, tint);
             continue;
           }
 
@@ -393,7 +401,7 @@ export class VoxelWorld {
             }
 
             const flip = aoVals[0] + aoVals[2] < aoVals[1] + aoVals[3];
-            pushQuad(targetBuf, verts, u0, v0, u1, v1, face.dir, shades, flip);
+            pushQuad(targetBuf, verts, u0, v0, u1, v1, face.dir, shades, flip, tint);
           }
         }
       }

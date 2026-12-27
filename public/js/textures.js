@@ -596,6 +596,40 @@ export function createTextureAtlas() {
   return cachedAtlas;
 }
 
+export function applyCustomTileImages(tileImages) {
+  const atlas = createTextureAtlas();
+  const ctx = atlas.canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  let updated = 0;
+  for (const [tileName, img] of tileImages.entries()) {
+    const idx = tileIndexMap.get(tileName);
+    if (idx === undefined) continue;
+    const col = idx % ATLAS_COLS;
+    const row = Math.floor(idx / ATLAS_COLS);
+    const ox = col * TILE_SIZE;
+    const oy = row * TILE_SIZE;
+    ctx.clearRect(ox, oy, TILE_SIZE, TILE_SIZE);
+    ctx.drawImage(img, ox, oy, TILE_SIZE, TILE_SIZE);
+    updated++;
+  }
+  atlas.texture.needsUpdate = true;
+  thumbnailCache.clear();
+  return updated;
+}
+
+export function resetDefaultAtlas() {
+  const atlas = createTextureAtlas();
+  const ctx = atlas.canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  TILE_NAMES.forEach((name, idx) => {
+    const col = idx % ATLAS_COLS;
+    const row = Math.floor(idx / ATLAS_COLS);
+    drawTile(ctx, name, col * TILE_SIZE, row * TILE_SIZE);
+  });
+  atlas.texture.needsUpdate = true;
+  thumbnailCache.clear();
+}
+
 export function getTileUVs(tileName) {
   const idx = tileIndexMap.get(tileName) ?? 3;
   const col = idx % ATLAS_COLS;
@@ -619,6 +653,10 @@ export function getFaceTileName(blockId, faceName) {
   return t.side || t.top || 'stone';
 }
 
+function hexToCss(hex) {
+  return `#${hex.toString(16).padStart(6, '0')}`;
+}
+
 export function getBlockThumbnail(blockId) {
   if (thumbnailCache.has(blockId)) return thumbnailCache.get(blockId);
   const atlas = createTextureAtlas();
@@ -630,11 +668,21 @@ export function getBlockThumbnail(blockId) {
   const ctx = c.getContext('2d');
   ctx.imageSmoothingEnabled = false;
 
+  const tintHex = def.tint || 0;
+
   if (def.cross) {
     const idx = tileIndexMap.get(getFaceTileName(blockId, 'side')) ?? 3;
     const sx = (idx % ATLAS_COLS) * TILE_SIZE;
     const sy = Math.floor(idx / ATLAS_COLS) * TILE_SIZE;
     ctx.drawImage(atlas.canvas, sx, sy, 16, 16, 6, 4, 36, 36);
+    if (tintHex) {
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.fillStyle = hexToCss(tintHex);
+      ctx.globalAlpha = 0.52;
+      ctx.fillRect(0, 0, 48, 48);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+    }
     const url = c.toDataURL();
     thumbnailCache.set(blockId, url);
     return url;
@@ -647,6 +695,12 @@ export function getBlockThumbnail(blockId) {
     ctx.save();
     ctx.transform(a, b, c2, d, e, f);
     ctx.drawImage(atlas.canvas, sx, sy, 16, 16, 0, 0, 16, 16);
+    if (tintHex) {
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.fillStyle = hexToCss(tintHex);
+      ctx.fillRect(0, 0, 16, 16);
+      ctx.globalCompositeOperation = 'source-over';
+    }
     if (darkness > 0) {
       ctx.fillStyle = `rgba(0,0,0,${darkness})`;
       ctx.fillRect(0, 0, 16, 16);
@@ -663,3 +717,49 @@ export function getBlockThumbnail(blockId) {
   thumbnailCache.set(blockId, url);
   return url;
 }
+
+// Procedural 10-stage pixel-art block breaking crack textures (0..9)
+let cachedCracks = null;
+export function createCrackTextures() {
+  if (cachedCracks) return cachedCracks;
+  const crackSeeds = [
+    [[7, 7], [8, 8]],
+    [[7, 7], [8, 8], [6, 8], [9, 7], [7, 6]],
+    [[7, 7], [8, 8], [6, 8], [9, 7], [7, 6], [5, 9], [10, 6], [8, 5], [6, 5]],
+    [[7, 7], [8, 8], [6, 8], [9, 7], [5, 9], [10, 6], [4, 10], [11, 5], [7, 4], [8, 10], [9, 11]],
+    [[7, 7], [8, 8], [6, 8], [9, 7], [5, 9], [10, 6], [4, 10], [11, 5], [3, 11], [12, 4], [6, 4], [5, 3], [9, 10], [10, 12], [6, 11]],
+    [[2, 12], [3, 11], [4, 10], [5, 9], [6, 8], [7, 7], [8, 8], [9, 7], [10, 6], [11, 5], [12, 4], [13, 3], [7, 5], [6, 4], [5, 2], [9, 9], [10, 11], [11, 13], [4, 6], [2, 7]],
+    [[1, 13], [2, 12], [3, 11], [4, 10], [5, 9], [6, 8], [7, 7], [8, 8], [9, 7], [10, 6], [11, 5], [12, 4], [13, 3], [14, 2], [6, 5], [5, 3], [4, 1], [8, 10], [9, 12], [11, 14], [3, 6], [1, 7], [11, 8], [13, 9], [14, 10]],
+    [[1, 13], [2, 12], [3, 11], [4, 10], [5, 9], [6, 8], [7, 7], [8, 8], [9, 7], [10, 6], [11, 5], [12, 4], [13, 3], [14, 2], [6, 5], [5, 3], [4, 1], [8, 10], [9, 12], [11, 14], [3, 6], [1, 7], [11, 8], [13, 9], [14, 10], [2, 3], [3, 4], [12, 12], [13, 13], [7, 13], [8, 2]],
+    [[1, 1], [2, 2], [3, 4], [4, 5], [5, 6], [6, 7], [7, 7], [8, 8], [9, 7], [10, 6], [11, 5], [12, 4], [13, 3], [14, 2], [1, 13], [2, 12], [3, 11], [4, 10], [5, 9], [9, 9], [10, 11], [11, 13], [12, 14], [2, 7], [4, 7], [11, 8], [13, 9], [7, 2], [7, 4], [7, 11], [8, 13], [3, 14], [14, 6], [13, 12]],
+    [[1, 1], [2, 2], [3, 3], [4, 5], [5, 6], [6, 7], [7, 7], [8, 8], [9, 7], [10, 6], [11, 5], [12, 4], [13, 3], [14, 2], [1, 13], [2, 12], [3, 11], [4, 10], [5, 9], [9, 9], [10, 11], [11, 13], [12, 14], [2, 7], [4, 7], [11, 8], [13, 9], [7, 2], [7, 4], [7, 11], [8, 13], [3, 14], [14, 6], [13, 12], [1, 9], [2, 10], [10, 2], [11, 1], [5, 13], [6, 12], [14, 14], [0, 7]],
+  ];
+
+  cachedCracks = crackSeeds.map((pts, stage) => {
+    const c = document.createElement('canvas');
+    c.width = 16;
+    c.height = 16;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, 16, 16);
+    const alpha = 0.45 + stage * 0.05;
+    pts.forEach(([x, y]) => {
+      ctx.fillStyle = `rgba(10,10,10,${alpha})`;
+      ctx.fillRect(x, y, 1, 1);
+      if (stage >= 4) {
+        ctx.fillStyle = `rgba(255,255,255,${0.12 + stage * 0.015})`;
+        ctx.fillRect(Math.min(15, x + 1), y, 1, 1);
+      }
+      if (stage >= 6) {
+        ctx.fillStyle = `rgba(12,12,12,${alpha * 0.85})`;
+        ctx.fillRect(x, Math.min(15, y + 1), 1, 1);
+      }
+    });
+    const tex = new THREE.CanvasTexture(c);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    return tex;
+  });
+  return cachedCracks;
+}
+

@@ -2,11 +2,19 @@
 import * as THREE from '../vendor/three/three.module.js';
 import {
   DEFAULT_HOTBAR,
+  MC_CATALOG_VERSION,
   PLACEABLE_BLOCKS,
+  TOTAL_REGISTERED_BLOCKS,
   getBlockDef,
   resolveMcBlockId,
 } from './blocks.js';
-import { getBlockThumbnail } from './textures.js';
+import {
+  applyCustomTileImages,
+  createCrackTextures,
+  getBlockThumbnail,
+  resetDefaultAtlas,
+} from './textures.js';
+import { loadResourcePackZip } from './resourcepack.js';
 import { VoxelWorld, raycastVoxel } from './world.js';
 import {
   buildStarterHouse,
@@ -190,6 +198,20 @@ const highlightBox = new THREE.LineSegments(
 highlightBox.visible = false;
 scene.add(highlightBox);
 
+// Progressive 10-stage block-breaking crack overlay mesh
+const crackTextures = createCrackTextures();
+const crackMat = new THREE.MeshBasicMaterial({
+  map: crackTextures[0],
+  transparent: true,
+  depthWrite: false,
+  polygonOffset: true,
+  polygonOffsetFactor: -1,
+});
+const crackMesh = new THREE.Mesh(new THREE.BoxGeometry(1.012, 1.012, 1.012), crackMat);
+crackMesh.visible = false;
+crackMesh.renderOrder = 5;
+scene.add(crackMesh);
+
 // First-person hand / held block viewmodel attached to camera
 const handGroup = new THREE.Group();
 handGroup.position.set(0.46, -0.38, -0.62);
@@ -206,6 +228,35 @@ const world = new VoxelWorld(scene);
 const player = new PlayerController(world);
 const entities = new EntityManager(scene);
 const particles = new ParticleSystem(scene);
+
+// Survival fall damage & void rescue hooks
+let hurtFlashTimer = null;
+function triggerHurtFlash() {
+  const el = $('hurt-flash');
+  if (!el) return;
+  el.style.opacity = '1';
+  clearTimeout(hurtFlashTimer);
+  hurtFlashTimer = setTimeout(() => { el.style.opacity = '0'; }, 240);
+}
+player.onFallDamage = (dmg) => {
+  if (state.mode !== 'singleplayer' || state.spGamemode !== 'survival' || dmg <= 0) return;
+  state.health = Math.max(0, state.health - dmg);
+  sound.playBreak('stone');
+  triggerHurtFlash();
+  renderVitals();
+  if (state.health <= 0) {
+    state.dead = true;
+    exitLock();
+    showScreen('screen-death');
+  }
+};
+player.onVoidFall = () => {
+  if (state.mode === 'singleplayer') {
+    const sy = getTerrainHeight(0, 0, 2026) + 2;
+    player.reset(0.5, sy, 0.5);
+    addChatLine('Bạn đã rơi xuống vực và được đưa về điểm hồi sinh.', 'system');
+  }
+};
 
 // Generate starter local panorama world immediately so menu background is alive!
 function buildLocalWorld(seed = 2026) {
@@ -368,15 +419,32 @@ function addChatLine(text, kind = 'normal') {
   box.scrollTop = box.scrollHeight;
 }
 
-function renderInventory() {
+function renderInventory(query = '') {
   const grid = $('inv-grid');
+  const title = $('inv-title');
+  const countEl = $('inv-count');
+  if (title) title.textContent = `Kho khối (MC ${MC_CATALOG_VERSION} — ${PLACEABLE_BLOCKS.length} khối)`;
+
+  const q = String(query || '').trim().toLowerCase();
+  const filtered = q
+    ? PLACEABLE_BLOCKS.filter((b) => b.name.includes(q) || b.label.toLowerCase().includes(q))
+    : PLACEABLE_BLOCKS;
+  const shown = filtered.slice(0, 140);
+
+  if (countEl) {
+    countEl.textContent = filtered.length > shown.length
+      ? `${shown.length}/${filtered.length}`
+      : `${filtered.length} khối`;
+  }
+
   grid.innerHTML = '';
-  for (const b of PLACEABLE_BLOCKS) {
+  for (const b of shown) {
     const el = document.createElement('div');
     el.className = 'inv-item';
-    el.innerHTML = `<img src="${getBlockThumbnail(b.id)}" alt="${b.label}" /><span>${b.label}</span>`;
+    el.title = `${b.label} (${b.name})`;
+    el.innerHTML = `<img src="${getBlockThumbnail(b.id)}" alt="${b.label}" loading="lazy" /><span>${b.label}</span>`;
     el.addEventListener('click', () => {
-      state.hotbar[state.heldSlot] = { id: b.id, count: 64 };
+      state.hotbar[state.heldSlot] = { id: b.id, count: 64, displayName: b.label };
       renderHotbar();
       sound.playClick();
       toggleInventory(false);
@@ -639,7 +707,7 @@ function disconnectWsQuietly() {
 }
 
 function decodeSectionRle(rle, palette) {
-  const blockIds = new Uint8Array(16 * 16 * 16);
+  const blockIds = new Uint16Array(16 * 16 * 16);
   const mappedPalette = palette.map((name) => resolveMcBlockId(name));
   let offset = 0;
   for (let i = 0; i < rle.length; i += 2) {
@@ -1085,13 +1153,56 @@ function toggleInventory(open) {
   state.inventoryOpen = open;
   if (open) {
     exitLock();
-    renderInventory();
+    const search = $('inv-search');
+    if (search) {
+      search.value = '';
+      renderInventory('');
+    } else {
+      renderInventory();
+    }
     showScreen('screen-inventory');
+    if (search && !isTouchDevice) setTimeout(() => search.focus(), 40);
   } else {
     showScreen(null);
     requestLock();
   }
 }
+
+$('inv-search')?.addEventListener('input', (e) => {
+  renderInventory(e.target.value);
+});
+
+// Local Browser Resource Pack (.zip) Loader
+$('btn-load-rp')?.addEventListener('click', () => {
+  $('rp-file-input')?.click();
+});
+$('rp-file-input')?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  const statusEl = $('rp-status');
+  if (statusEl) statusEl.textContent = `Đang đọc "${file.name}"...`;
+  try {
+    const res = await loadResourcePackZip(file);
+    if (res.count === 0) {
+      if (statusEl) statusEl.textContent = 'Không tìm thấy ảnh block PNG hợp lệ trong file .zip.';
+      return;
+    }
+    const updated = applyCustomTileImages(res.tileImages);
+    renderHotbar();
+    if (statusEl) statusEl.textContent = `Đã nạp ${updated} texture từ "${file.name}"!`;
+    showToast(`Đã áp dụng Resource Pack (${updated} texture)`);
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Lỗi nạp pack: ${err.message}`;
+  }
+});
+$('btn-reset-rp')?.addEventListener('click', () => {
+  resetDefaultAtlas();
+  renderHotbar();
+  const statusEl = $('rp-status');
+  if (statusEl) statusEl.textContent = 'Đã khôi phục bộ texture pixel-art mặc định.';
+  showToast('Đã về texture mặc định');
+});
 
 function togglePause(open) {
   if (state.mode === 'menu' || state.dead) return;
@@ -1360,6 +1471,7 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     state.debugOpen = !state.debugOpen;
     $('hud-debug').classList.toggle('hidden', !state.debugOpen);
+    document.body.classList.toggle('debug-open', state.debugOpen);
     return;
   }
   if (e.code === 'Tab' && state.mode === 'multiplayer') {
@@ -1438,9 +1550,15 @@ canvas.addEventListener('mousedown', (e) => {
     state.lastPointer = { x: e.clientX, y: e.clientY };
     return;
   }
-  if (e.button === 0) breakTargetBlock();
-  else if (e.button === 2) placeTargetBlock();
-  else if (e.button === 1 && state.currentTarget) {
+  if (e.button === 0) {
+    if (state.mode === 'singleplayer' && state.spGamemode === 'survival') {
+      state.breaking = true;
+    } else {
+      breakTargetBlock();
+    }
+  } else if (e.button === 2) {
+    placeTargetBlock();
+  } else if (e.button === 1 && state.currentTarget) {
     // Pick block
     const id = state.currentTarget.id;
     const found = state.hotbar.findIndex((s) => s.id === id);
@@ -1454,6 +1572,9 @@ canvas.addEventListener('mousedown', (e) => {
 
 window.addEventListener('mouseup', () => {
   state.dragLooking = false;
+  state.breaking = false;
+  state.breakProgress = 0;
+  crackMesh.visible = false;
 });
 
 window.addEventListener('mousemove', (e) => {
@@ -1689,13 +1810,20 @@ breakBtn?.addEventListener('touchstart', (e) => {
   e.stopPropagation();
   sound.ensure();
   breakBtn.classList.add('pressed');
-  breakTargetBlock();
-  clearInterval(breakHoldTimer);
-  breakHoldTimer = setInterval(breakTargetBlock, 240);
+  if (state.mode === 'singleplayer' && state.spGamemode === 'survival') {
+    state.breaking = true;
+  } else {
+    breakTargetBlock();
+    clearInterval(breakHoldTimer);
+    breakHoldTimer = setInterval(breakTargetBlock, 240);
+  }
 }, { passive: false });
 const stopBreakHold = () => {
   clearInterval(breakHoldTimer);
   breakHoldTimer = null;
+  state.breaking = false;
+  state.breakProgress = 0;
+  crackMesh.visible = false;
   breakBtn?.classList.remove('pressed');
 };
 breakBtn?.addEventListener('touchend', stopBreakHold, { passive: true });
@@ -1869,8 +1997,9 @@ function animate(now) {
   );
   handGroup.rotation.set(-sw * 0.75, 0, sw * 0.25);
 
-  // Raycast target block
-  state.currentTarget = raycastVoxel(world, eye, player.getLookDirection(), 6);
+  // Raycast target block & progressive survival mining cracks
+  const reachDist = (state.mode === 'singleplayer' && state.spGamemode === 'survival') ? 4.5 : 5.5;
+  state.currentTarget = raycastVoxel(world, eye, player.getLookDirection(), reachDist);
   if (state.currentTarget && !frozen) {
     highlightBox.visible = true;
     highlightBox.position.set(
@@ -1878,8 +2007,39 @@ function animate(now) {
       state.currentTarget.y + 0.5,
       state.currentTarget.z + 0.5
     );
+    if (state.breaking && state.mode === 'singleplayer' && state.spGamemode === 'survival') {
+      const def = getBlockDef(state.currentTarget.id);
+      if (def.hardness >= 0) {
+        const key = `${state.currentTarget.x},${state.currentTarget.y},${state.currentTarget.z}`;
+        if (state.lastBreakKey !== key) {
+          state.lastBreakKey = key;
+          state.breakProgress = 0;
+        }
+        // Authentic feel: instant for 0 hardness, scaled smoothly for bare hand
+        const breakTime = def.hardness <= 0.02 ? 0.04 : Math.max(0.22, Math.min(4.5, def.hardness * 0.72));
+        state.breakProgress += dt / breakTime;
+        player.triggerSwing();
+        const stage = Math.min(9, Math.floor(state.breakProgress * 10));
+        crackMat.map = crackTextures[stage];
+        crackMat.needsUpdate = true;
+        crackMesh.position.copy(highlightBox.position);
+        crackMesh.visible = true;
+        if (state.breakProgress >= 1) {
+          state.breakProgress = 0;
+          state.lastBreakKey = '';
+          crackMesh.visible = false;
+          breakTargetBlock();
+        }
+      } else {
+        crackMesh.visible = false;
+      }
+    } else {
+      crackMesh.visible = false;
+    }
   } else {
     highlightBox.visible = false;
+    crackMesh.visible = false;
+    state.breakProgress = 0;
   }
 
   updateSky(dt);
@@ -1906,10 +2066,10 @@ function animate(now) {
     const normYaw = (((-player.yaw * 180) / Math.PI) % 360 + 360) % 360;
     const facing = dirNames[Math.round(normYaw / 90) % 4];
     const targetTxt = state.currentTarget
-      ? `${getBlockDef(state.currentTarget.id).name} (${state.currentTarget.x}, ${state.currentTarget.y}, ${state.currentTarget.z})`
+      ? `${getBlockDef(state.currentTarget.id).name} (h=${getBlockDef(state.currentTarget.id).hardness}) @ ${state.currentTarget.x}, ${state.currentTarget.y}, ${state.currentTarget.z}`
       : 'none';
     $('hud-debug').textContent =
-      `CraftWeb v1.1 (${state.mode === 'multiplayer' ? (state.bridgeMode === 'http' ? 'HTTP Bridge' : 'WS Bridge') : 'Local Voxel'})\n` +
+      `CraftWeb v1.2 • MC ${MC_CATALOG_VERSION} (${TOTAL_REGISTERED_BLOCKS} khối) • ${state.mode === 'multiplayer' ? (state.bridgeMode === 'http' ? 'HTTP Bridge' : 'WS Bridge') : 'Local Voxel'}\n` +
       `FPS: ${state.fps} | Tam giác: ${world.triangleCount}\n` +
       `XYZ: ${px} / ${py} / ${pz}\n` +
       `Chunk: ${cx}, ${cz} | Hướng: ${facing}\n` +

@@ -1240,6 +1240,9 @@ body.is-touch .touch-controls.active {
     left: max(10px, env(safe-area-inset-left));
     width: min(320px, 46vw);
   }
+  body.debug-open .chat-wrap {
+    display: none;
+  }
   .chat-messages {
     max-height: 92px;
     font-size: 0.72rem;
