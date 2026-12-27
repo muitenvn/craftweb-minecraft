@@ -86,15 +86,24 @@ export function generateSingleplayerChunk(world, cx, cz, seed = 2026) {
         } else if (y >= height - 3) {
           world.setBlockRaw(wx, y, wz, isDesert || isBeach ? 6 : 2); // sand or dirt
         } else {
+          // 3D cave carving beneath surface
+          const inCave = y > 2 && y < height - 4 && (
+            Math.abs(fbm2D(wx / 14 + y * 0.13, wz / 14 - y * 0.11, seed + 411, 2) - 0.5) < 0.055 &&
+            fbm2D(wx / 22, wz / 22 + y * 0.2, seed + 433, 2) > 0.48
+          );
+          if (inCave) {
+            world.setBlockRaw(wx, y, wz, y <= 4 ? 17 : 0); // lava near bedrock or air cave!
+            continue;
+          }
           // Stone with simple ore veins
           const r = hash2D(wx * 3 + y, wz * 3 - y, seed + 777 + y);
-          if (y < 9 && r > 0.992) {
+          if (y < 9 && r > 0.991) {
             world.setBlockRaw(wx, y, wz, 22); // diamond_ore
-          } else if (y < 15 && r > 0.985) {
+          } else if (y < 15 && r > 0.984) {
             world.setBlockRaw(wx, y, wz, 21); // gold_ore
-          } else if (y < 24 && r > 0.972) {
+          } else if (y < 24 && r > 0.97) {
             world.setBlockRaw(wx, y, wz, 20); // iron_ore
-          } else if (r > 0.958) {
+          } else if (r > 0.955) {
             world.setBlockRaw(wx, y, wz, 19); // coal_ore
           } else if (y < 6) {
             world.setBlockRaw(wx, y, wz, 38); // deepslate

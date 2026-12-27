@@ -322,6 +322,36 @@ export class MinecraftBridgeSession {
           // ignore
         }
         break;
+      case 'attack':
+        if (this.bot && this.spawned && Number.isFinite(msg.id)) {
+          const target = this.bot.entities?.[msg.id];
+          if (target) {
+            try {
+              this.bot.attack(target);
+            } catch {
+              // ignore
+            }
+          }
+        }
+        break;
+      case 'use_item':
+        if (this.bot && this.spawned) {
+          try {
+            this.bot.activateItem();
+          } catch {
+            // ignore
+          }
+        }
+        break;
+      case 'drop_item':
+        if (this.bot && this.spawned && this.bot.heldItem) {
+          try {
+            this.bot.tossStack(this.bot.heldItem);
+          } catch {
+            // ignore
+          }
+        }
+        break;
       case 'ping_keepalive':
         this.send({ type: 'pong_keepalive', ts: msg.ts });
         break;

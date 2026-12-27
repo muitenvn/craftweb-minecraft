@@ -2,9 +2,16 @@
 
 Trò chơi voxel 3D kiểu Minecraft chạy trực tiếp trên trình duyệt web (PC & điện thoại màn hình ngang toàn màn hình), kèm cầu nối **Node.js WebSocket ↔ TCP** (và **tự động fallback sang HTTP Long-Poll** khi proxy/webview chặn WebSocket) cho phép kết nối vào **server Minecraft Java Edition thật** bằng **tài khoản crack / offline (`online-mode=false`)**.
 
-## Tính năng chính
+## Tính năng chính (v2.0)
 
-- **Chơi đơn (Singleplayer)**: Thế giới voxel 3D tạo tự động (đồi núi, hồ nước, bãi cát, sa mạc, cây sồi/bạch dương, quặng than/sắt/vàng/kim cương, nhà gỗ gạch khởi đầu), chu kỳ ngày/đêm, mây, Ambient Occlusion mượt, âm thanh Web Audio tổng hợp, hạt vỡ khối, chế độ **Sáng tạo / Sinh tồn**, bay (`F` hoặc `Double Space`), lệnh chat (`/help`, `/time set day|night`, `/gamemode`, `/tp`).
+- **Chơi đơn Sinh tồn & Sáng tạo đầy đủ:**
+  - **Tự động lưu & tải thế giới (`localStorage`):** mọi khối phá/đặt, vị trí, giờ, máu, đói và hotbar đều được giữ nguyên khi tải lại trang; kèm nút **Tạo thế giới mới (Seed mới)** trong menu Tạm dừng.
+  - **1.166 khối Minecraft `26.1` (`Uint16Array`, `minecraft-data`) + 35 vật phẩm:** cuốc/rìu/xẻng/kiếm (gỗ, đá, sắt, kim cương), than, quặng thô, thỏi sắt/vàng, kim cương, ngọc lục bảo, gậy gỗ, táo, bánh mì, thịt sống/chín — **vẽ pixel-art 16×16**.
+  - **Chế tạo (`2×2` trong túi đồ `E` & `3×3` khi chuột phải Bàn chế tạo)** + **Lò nung (`Furnace`)** nung quặng/thịt/cát/đá cuội bằng than hoặc gỗ.
+  - **Đào khối có vết nứt 10 cấp độ** theo độ cứng thực tế + tốc độ tăng theo đúng dụng cụ, **rơi khối 3D & tự hút nhặt** (sỏi, đá cuội, than, quặng thô, kim cương, táo, gậy...), phím **`Q` ném đồ**.
+  - **Mob sống:** Lợn, Bò, Cừu, Gà (ban ngày) & Zombie, **Creeper biết phát nổ phá khối** (ban đêm), chiến đấu cận chiến bằng chuột trái (knockback, chớp đỏ, rơi thịt/thuốc súng/len).
+  - **Đói/máu/hồi phục:** Chuột phải ăn thức ăn, no (`≥ 18`) tự hồi máu, sát thương rơi + chống rơi mép khi cúi (`Sneak`).
+  - **Thế giới & hiệu ứng:** Hang động 3D + hồ dung nham gần đá nền, hình khối 3D thật cho `slab`/`carpet`/`pressure_plate`/`fence`, **bầu trời sao ban đêm**, **ánh sáng ấm khi cầm đuốc/đá phát sáng**, **màn sương xanh khi lặn dưới nước**, **Resource Pack `.zip` nạp ngay trên trình duyệt**, và âm thanh Web Audio đầy đủ (bước chân, phá/đặt, nhặt, ăn, đánh, đau, chế tạo, nổ).
 - **Chơi mạng (Multiplayer — Server thật bằng tài khoản Crack/Offline)**:
   - Chỉ sử dụng **tài khoản offline/crack** (tên người chơi 3–16 ký tự `[a-zA-Z0-9_]`, không cần đăng nhập Microsoft).
   - **Tự động giải phân giải SRV DNS (`_minecraft._tcp.*`)** — nhập domain như `crossplayvn.seedloaf.gg` (để cổng `25565`) sẽ tự tìm đúng cổng server thật.

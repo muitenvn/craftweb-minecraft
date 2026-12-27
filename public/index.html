@@ -242,23 +242,44 @@
     </div>
   </div>
 
-  <!-- Hurt damage flash overlay -->
+  <!-- Hurt damage flash & underwater overlays -->
   <div id="hurt-flash" style="position:fixed;inset:0;pointer-events:none;z-index:11;background:rgba(200,25,20,0.42);opacity:0;transition:opacity 0.2s;"></div>
+  <div id="underwater-overlay" style="position:fixed;inset:0;pointer-events:none;z-index:9;background:rgba(20,76,160,0.42);opacity:0;transition:opacity 0.15s;"></div>
 
-  <!-- Inventory / Creative Block Picker -->
+  <!-- Inventory / Creative Block Picker / Crafting -->
   <section id="screen-inventory" class="overlay-screen dark hidden">
     <div class="modal-panel">
       <div class="modal-header">
-        <h2 id="inv-title">Kho khối (MC 26.1)</h2>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <h2 id="inv-title">Kho khối (MC 26.1)</h2>
+          <button id="tab-inv-blocks" class="mc-btn small primary">Kho đồ</button>
+          <button id="tab-inv-craft" class="mc-btn small">Chế tạo</button>
+        </div>
         <button id="btn-inv-close" class="mc-btn small">Đóng (E)</button>
       </div>
-      <div style="display:flex;gap:8px;align-items:center;">
-        <input id="inv-search" type="text" placeholder="Tìm khối (VD: cherry, copper, wool, glass, diamond...)" autocomplete="off" spellcheck="false" />
+      <div id="inv-search-row" style="display:flex;gap:8px;align-items:center;">
+        <input id="inv-search" type="text" placeholder="Tìm khối / dụng cụ (VD: cherry, sword, pickaxe, wool...)" autocomplete="off" spellcheck="false" />
         <span id="inv-count" style="font-size:0.75rem;color:#b4bcb6;white-space:nowrap;"></span>
       </div>
       <div class="modal-body-scroll">
         <div id="inv-grid" class="inv-grid"></div>
+        <div id="craft-panel" class="craft-panel hidden">
+          <p id="craft-tier-label" style="font-size:0.8rem;color:#ffe87a;margin-bottom:6px;"></p>
+          <div id="craft-list" class="craft-list"></div>
+        </div>
       </div>
+    </div>
+  </section>
+
+  <!-- Furnace Smelting Modal -->
+  <section id="screen-furnace" class="overlay-screen dark hidden">
+    <div class="modal-panel narrow">
+      <div class="modal-header">
+        <h2>Lò nung (Furnace)</h2>
+        <button id="btn-furnace-close" class="mc-btn small">Đóng</button>
+      </div>
+      <p style="font-size:0.8rem;color:#d8e0da;">Cần nguyên liệu + nhiên liệu (Than, Ván gỗ hoặc Gỗ sồi) trong túi đồ.</p>
+      <div id="furnace-list" class="craft-list"></div>
     </div>
   </section>
 
@@ -293,6 +314,7 @@
         </div>
         <input id="rp-file-input" type="file" accept=".zip" class="hidden" />
         <p id="rp-status" style="font-size:0.72rem;color:#b4bcb6;text-align:center;">Texture gốc tự tạo • Hỗ trợ nạp file .zip riêng trên trình duyệt.</p>
+        <button id="btn-new-world" class="mc-btn small">Tạo thế giới mới (Seed mới)</button>
         <button id="btn-disconnect" class="mc-btn danger">Rời thế giới / Về menu</button>
       </div>
     </div>

@@ -1,4 +1,4 @@
-// Lightweight Web Audio API procedural sound effects (zero external assets)
+// Procedural Web Audio API sound effects engine (zero external MP3 assets)
 
 class SoundEngine {
   constructor() {
@@ -23,7 +23,7 @@ class SoundEngine {
     const ctx = this.ensure();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const len = Math.floor(ctx.sampleRate * duration);
+    const len = Math.max(1, Math.floor(ctx.sampleRate * duration));
     const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < len; i++) {
@@ -36,7 +36,7 @@ class SoundEngine {
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
     filter.frequency.setValueAtTime(freq, now);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(80, freq * pitchDrop), now + duration);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(60, freq * pitchDrop), now + duration);
     filter.Q.value = q;
 
     const gain = ctx.createGain();
@@ -47,6 +47,23 @@ class SoundEngine {
     filter.connect(gain);
     gain.connect(ctx.destination);
     src.start(now);
+  }
+
+  playTone(freqStart, freqEnd, duration, type = 'sine', gainVal = 0.1) {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + duration);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(gainVal, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.01);
   }
 
   playBreak(material = 'stone') {
@@ -64,27 +81,14 @@ class SoundEngine {
   }
 
   playPlace(material = 'stone') {
-    const ctx = this.ensure();
-    if (!ctx) return;
-    const now = ctx.currentTime;
     const base = material === 'wood' ? 175 : material === 'grass' ? 130 : material === 'sand' ? 210 : 145;
-    const osc = ctx.createOscillator();
-    osc.type = material === 'stone' ? 'triangle' : 'sine';
-    osc.frequency.setValueAtTime(base * (0.95 + Math.random() * 0.1), now);
-    osc.frequency.exponentialRampToValueAtTime(base * 0.52, now + 0.08);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.14, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.095);
+    this.playTone(base * (0.95 + Math.random() * 0.1), base * 0.52, 0.085, material === 'stone' ? 'triangle' : 'sine', 0.14);
     this.playBreak(material);
   }
 
   playStep(material = 'grass', sprinting = false) {
     const nowMs = performance.now();
-    const minInterval = sprinting ? 260 : 370;
+    const minInterval = sprinting ? 255 : 370;
     if (nowMs - this.lastStep < minInterval) return;
     this.lastStep = nowMs;
     const freq = material === 'stone' ? 380 : material === 'wood' ? 460 : material === 'sand' ? 1200 : 720;
@@ -92,37 +96,44 @@ class SoundEngine {
   }
 
   playJump() {
-    const ctx = this.ensure();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(140, now);
-    osc.frequency.exponentialRampToValueAtTime(240, now + 0.09);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.06, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.11);
+    this.playTone(145, 240, 0.09, 'sine', 0.06);
   }
 
   playClick() {
-    const ctx = this.ensure();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(640, now);
-    osc.frequency.exponentialRampToValueAtTime(420, now + 0.04);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.035, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.05);
+    this.playTone(640, 420, 0.04, 'square', 0.03);
+  }
+
+  playPickup() {
+    this.playTone(580 + Math.random() * 220, 1180, 0.075, 'sine', 0.08);
+  }
+
+  playEat() {
+    this.playNoiseBurst(0.09, 980, 1.5, 0.11, 0.6);
+    setTimeout(() => this.playNoiseBurst(0.08, 860, 1.5, 0.09, 0.55), 110);
+  }
+
+  playHurt() {
+    this.playNoiseBurst(0.16, 480, 0.9, 0.22, 0.35);
+    this.playTone(185, 85, 0.15, 'sawtooth', 0.11);
+  }
+
+  playHit() {
+    this.playNoiseBurst(0.09, 720, 1.1, 0.16, 0.4);
+    this.playTone(230, 110, 0.07, 'triangle', 0.12);
+  }
+
+  playCraft() {
+    this.playTone(440, 660, 0.09, 'triangle', 0.08);
+    setTimeout(() => this.playTone(660, 880, 0.1, 'triangle', 0.07), 70);
+  }
+
+  playExplode() {
+    this.playNoiseBurst(0.65, 240, 0.6, 0.32, 0.25);
+    this.playTone(110, 38, 0.5, 'sawtooth', 0.2);
+  }
+
+  playSplash() {
+    this.playNoiseBurst(0.24, 1100, 1.2, 0.12, 0.4);
   }
 }
 

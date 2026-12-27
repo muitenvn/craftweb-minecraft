@@ -372,12 +372,26 @@ export class VoxelWorld {
           const targetBuf = (def.liquid || (def.transparent && !def.cutout)) ? trans : opaque;
           const isLiquid = Boolean(def.liquid);
 
+          // Determine authentic non-cube shape height/inset for slabs, carpets, fences, pressure plates, beds
+          const nm = def.name || '';
+          const isSlab = !def.opaque && (nm.endsWith('_slab') || nm.endsWith('_bed'));
+          const isCarpet = nm.endsWith('_carpet') || nm.endsWith('_pressure_plate') || nm === 'snow';
+          const isFence = nm.endsWith('_fence') || nm.endsWith('_wall') || nm.endsWith('_post');
+          const boxMinX = isFence ? 0.34 : 0;
+          const boxMaxX = isFence ? 0.66 : 1;
+          const boxMinZ = isFence ? 0.34 : 0;
+          const boxMaxZ = isFence ? 0.66 : 1;
+          const boxMaxY = isCarpet ? 0.08 : isSlab ? 0.5 : 1;
+          const isPartialShape = isSlab || isCarpet || isFence;
+
           for (const face of FACES) {
             const [nx, ny, nz] = face.dir;
-            const neighborId = this.getBlock(wx + nx, wy + ny, wz + nz);
-            if (neighborId === id && (isLiquid || def.transparent)) continue;
-            const neighborDef = getBlockDef(neighborId);
-            if (neighborDef.opaque) continue;
+            if (!isPartialShape) {
+              const neighborId = this.getBlock(wx + nx, wy + ny, wz + nz);
+              if (neighborId === id && (isLiquid || def.transparent)) continue;
+              const neighborDef = getBlockDef(neighborId);
+              if (neighborDef.opaque) continue;
+            }
 
             const tile = getFaceTileName(id, face.name);
             const { u0, v0, u1, v1 } = getTileUVs(tile);
@@ -387,15 +401,17 @@ export class VoxelWorld {
             const aoVals = [];
             const shades = [];
             for (const c of face.corners) {
-              const yOff = c.pos[1] === 1 ? 1 - topDrop : 0;
+              const cxPos = c.pos[0] === 0 ? boxMinX : boxMaxX;
+              const cyPos = c.pos[1] === 0 ? 0 : (isLiquid ? 1 - topDrop : boxMaxY);
+              const czPos = c.pos[2] === 0 ? boxMinZ : boxMaxZ;
               verts.push({
-                x: wx + c.pos[0],
-                y: wy + yOff,
-                z: wz + c.pos[2],
+                x: wx + cxPos,
+                y: wy + cyPos,
+                z: wz + czPos,
                 u: c.uv[0],
                 v: c.uv[1],
               });
-              const ao = isLiquid ? 1.0 : this.calcCornerAO(wx, wy, wz, face.dir, c.pos);
+              const ao = (isLiquid || isPartialShape) ? 1.0 : this.calcCornerAO(wx, wy, wz, face.dir, c.pos);
               aoVals.push(ao);
               shades.push(face.shade * ao);
             }
