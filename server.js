@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import express from 'express';
 import { WebSocketServer } from 'ws';
 import { MinecraftBridgeSession, pingMinecraftServer } from './server/mc-bridge.js';
+import { buildVersionPack, getSupportedVersions } from './server/versions.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,10 +28,24 @@ app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules', 'th
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
-    mode: 'offline-cracked-bridge',
+    mode: 'dual-auth-bridge',
+    authModes: ['offline', 'microsoft'],
+    versionManager: true,
     transports: ['websocket', 'http-poll'],
     timestamp: Date.now(),
   });
+});
+
+app.get('/api/versions', (_req, res) => {
+  res.json({ ok: true, versions: getSupportedVersions() });
+});
+
+app.get('/api/versions/:ver', (req, res) => {
+  const pack = buildVersionPack(req.params.ver);
+  if (!pack) {
+    return res.status(404).json({ ok: false, error: 'Phiên bản không được hỗ trợ.' });
+  }
+  res.json({ ok: true, pack });
 });
 
 app.get('/api/ping', async (req, res) => {

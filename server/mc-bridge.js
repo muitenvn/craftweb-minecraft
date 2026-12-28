@@ -1,7 +1,11 @@
-// Real Minecraft Java Edition Offline/Cracked WebSocket <-> TCP Bridge
-// Uses mineflayer + minecraft-protocol with auth: 'offline'
+// Real Minecraft Java Edition WebSocket <-> TCP Bridge
+// Supports both Offline/Cracked (auth: 'offline') and Microsoft OAuth Device Code (auth: 'microsoft')
 
+import crypto from 'crypto';
 import dns from 'dns/promises';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import mineflayer from 'mineflayer';
 import mc from 'minecraft-protocol';
 import { Vec3 } from 'vec3';
@@ -134,7 +138,10 @@ function friendlyError(err, host = '', port = '') {
     return `Hết thời gian kết nối tới ${host}:${port}. Máy chủ không phản hồi.`;
   }
   if (/failed to verify username|invalid session|unverified/i.test(msg)) {
-    return `Máy chủ này bật bản quyền (online-mode=true) nên từ chối tài khoản crack/offline! Hãy chọn máy chủ crack hoặc đặt online-mode=false trong server.properties.`;
+    return `Máy chủ này bật bản quyền (online-mode=true) nên từ chối tài khoản crack/offline! Hãy chuyển sang đăng nhập "Microsoft" trên màn hình chính hoặc chọn server bật online-mode=false.`;
+  }
+  if (/does not have a minecraft profile|invalid_grant|xbox|microsoft|token|authorization_declined|expired_token/i.test(msg)) {
+    return `Xác thực Microsoft không thành công hoặc đã hết hạn (${msg}). Hãy thử đăng nhập lại bằng mã mới.`;
   }
   if (/outdated client|outdated server|incompatible version/i.test(msg)) {
     return `Phiên bản Minecraft không khớp với máy chủ. Hãy đổi phiên bản trong mục kết nối (ví dụ: 1.20.4, 1.20.1, 1.16.5, 1.12.2, 1.8.9). (${msg})`;
@@ -228,6 +235,8 @@ export class MinecraftBridgeSession {
     this.port = 25565;
     this.connected = false;
     this.spawned = false;
+    this.authMode = 'offline';
+    this.authProfilesDir = null;
     this.minY = 0;
     this.maxY = 256;
   }
@@ -363,10 +372,19 @@ export class MinecraftBridgeSession {
   async connect(msg) {
     this.cleanupBot();
 
-    const userCheck = validateUsername(msg.username);
-    if (!userCheck.ok) {
-      this.send({ type: 'error', message: userCheck.error });
-      return;
+    const authMode = msg.auth === 'microsoft' ? 'microsoft' : 'offline';
+    this.authMode = authMode;
+
+    let username = String(msg.username || '').trim();
+    if (authMode === 'offline') {
+      const userCheck = validateUsername(username);
+      if (!userCheck.ok) {
+        this.send({ type: 'error', message: userCheck.error });
+        return;
+      }
+      username = userCheck.username;
+    } else if (!username) {
+      username = `ms_${crypto.randomBytes(4).toString('hex')}`;
     }
 
     const parsed = parseHostPort(msg.host, msg.port);
@@ -383,31 +401,61 @@ export class MinecraftBridgeSession {
     this.port = port;
     const version = msg.version && msg.version !== 'auto' ? String(msg.version).trim() : false;
 
+    const authLabel = authMode === 'microsoft'
+      ? 'tài khoản Microsoft (OAuth Device Code)'
+      : `tài khoản offline "${username}"`;
+
     this.send({
       type: 'status',
       stage: 'connecting',
       message: resolved.srv
-        ? `Đã tìm thấy cổng SRV ${host}:${port}. Đang kết nối bằng tài khoản offline "${userCheck.username}"...`
-        : `Đang kết nối tới ${host}:${port} bằng tài khoản offline "${userCheck.username}"...`,
+        ? `Đã tìm thấy cổng SRV ${host}:${port}. Đang kết nối bằng ${authLabel}...`
+        : `Đang kết nối tới ${host}:${port} bằng ${authLabel}...`,
     });
+
+    const botOpts = {
+      host,
+      port,
+      username,
+      version,
+      auth: authMode,
+      hideErrors: false,
+      checkTimeoutInterval: authMode === 'microsoft' ? 120000 : 30000,
+      viewDistance: 'short',
+    };
+
+    if (authMode === 'microsoft') {
+      const dir = path.join(os.tmpdir(), `craftweb-msa-${crypto.randomBytes(8).toString('hex')}`);
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+      } catch {
+        // ignore mkdir issues
+      }
+      this.authProfilesDir = dir;
+      botOpts.profilesFolder = dir;
+      botOpts.onMsaCode = (data) => {
+        if (this.closed) return;
+        const userCode = data?.user_code || '';
+        const verificationUri = data?.verification_uri || 'https://www.microsoft.com/link';
+        this.send({
+          type: 'msa_code',
+          userCode,
+          verificationUri,
+          expiresIn: data?.expires_in ?? 900,
+          message: data?.message || `Mở ${verificationUri} và nhập mã ${userCode} để đăng nhập Microsoft.`,
+        });
+      };
+    }
 
     let bot;
     try {
-      bot = mineflayer.createBot({
-        host,
-        port,
-        username: userCheck.username,
-        version,
-        auth: 'offline',
-        hideErrors: false,
-        checkTimeoutInterval: 30000,
-        viewDistance: 'short',
-      });
+      bot = mineflayer.createBot(botOpts);
     } catch (err) {
       this.send({
         type: 'error',
         message: friendlyError(err, host, port),
       });
+      this.cleanupBot();
       return;
     }
 
@@ -423,7 +471,9 @@ export class MinecraftBridgeSession {
       this.send({
         type: 'status',
         stage: 'login',
-        message: `Đã xác thực offline thành công (${bot.version || 'auto'}). Đang chờ thế giới...`,
+        message: authMode === 'microsoft'
+          ? `Đã xác thực Microsoft thành công (${bot.username}, ${bot.version || 'auto'}). Đang chờ thế giới...`
+          : `Đã xác thực offline thành công (${bot.version || 'auto'}). Đang chờ thế giới...`,
       });
     });
 
@@ -443,6 +493,7 @@ export class MinecraftBridgeSession {
       const pos = bot.entity.position;
       this.send({
         type: 'joined',
+        auth: authMode,
         host: this.host,
         port: this.port,
         username: bot.username,
@@ -929,6 +980,15 @@ export class MinecraftBridgeSession {
         bot.quit();
       } catch {
         // ignore
+      }
+    }
+    if (this.authProfilesDir) {
+      const oldDir = this.authProfilesDir;
+      this.authProfilesDir = null;
+      try {
+        fs.rmSync(oldDir, { recursive: true, force: true });
+      } catch {
+        // ignore cleanup error
       }
     }
   }

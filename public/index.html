@@ -35,17 +35,22 @@
     <div class="title-stack">
       <div class="logo-wrap">
         <h1 class="logo-title">CRAFT<span>WEB</span></h1>
-        <p class="logo-sub">Minecraft trên Web • Hỗ trợ Server thật (Crack/Offline)</p>
+        <p class="logo-sub">Minecraft trên Web • Hỗ trợ Microsoft &amp; Offline/Crack</p>
       </div>
 
       <div class="account-card">
         <canvas id="avatar-preview" class="avatar-canvas" width="8" height="8"></canvas>
         <div class="account-fields">
-          <div class="account-label-row">
-            <label for="username-input">Tên người chơi (Offline)</label>
-            <span class="offline-tag">CRACK / OFFLINE</span>
+          <div class="auth-toggle-row">
+            <button id="auth-offline-btn" class="auth-pill active" type="button">Offline / Crack</button>
+            <button id="auth-ms-btn" class="auth-pill ms" type="button">Microsoft</button>
           </div>
-          <input id="username-input" type="text" maxlength="16" placeholder="Ví dụ: SteveVN" value="SteveVN" autocomplete="off" spellcheck="false" />
+          <div id="offline-account-fields">
+            <input id="username-input" type="text" maxlength="16" placeholder="Tên người chơi (VD: SteveVN)" value="SteveVN" autocomplete="off" spellcheck="false" />
+          </div>
+          <div id="ms-account-fields" class="ms-account-note hidden">
+            Đăng nhập OAuth an toàn qua <strong>microsoft.com/link</strong> khi vào server (hỗ trợ cả server bản quyền như Hypixel).
+          </div>
         </div>
       </div>
 
@@ -54,7 +59,8 @@
           <button id="btn-singleplayer" class="mc-btn primary">Chơi đơn</button>
           <button id="btn-multiplayer" class="mc-btn">Chơi mạng (Server thật)</button>
         </div>
-        <div class="menu-row">
+        <div class="menu-row menu-row-3">
+          <button id="btn-open-versions" class="mc-btn small">Phiên bản: 26.1 ▾</button>
           <button id="btn-sp-mode" class="mc-btn small">Chế độ: Sáng tạo</button>
           <button id="btn-toggle-audio-menu" class="mc-btn small">Âm thanh: Bật</button>
         </div>
@@ -74,11 +80,27 @@
     </div>
   </section>
 
+  <!-- Mobile-Launcher-Style Version Manager Modal -->
+  <section id="screen-versions" class="overlay-screen dark hidden">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <div>
+          <h2>Quản lý Phiên bản (Tải &amp; Chọn)</h2>
+          <p id="ver-summary" style="font-size:0.74rem;color:#b4bcb6;margin-top:2px;">Chọn phiên bản giống launcher điện thoại — tải gói dữ liệu mở từ Bridge Server về trình duyệt.</p>
+        </div>
+        <button id="btn-ver-close" class="mc-btn small">Đóng</button>
+      </div>
+      <div class="modal-body-scroll">
+        <div id="version-list" class="version-list"></div>
+      </div>
+    </div>
+  </section>
+
   <!-- Multiplayer Server Browser -->
   <section id="screen-multiplayer" class="overlay-screen dark hidden">
     <div class="modal-panel">
       <div class="modal-header">
-        <h2>Chơi mạng — Server Minecraft thật (Offline/Crack)</h2>
+        <h2>Chơi mạng — Server Minecraft thật (Microsoft &amp; Offline)</h2>
         <div class="header-actions">
           <button id="btn-mp-fs" class="mc-btn small" title="Toàn màn hình">⛶</button>
           <button id="btn-mp-back" class="mc-btn small">Quay lại</button>
@@ -87,13 +109,13 @@
 
       <div class="modal-body-scroll">
         <div class="notice-box">
-          <strong>Lưu ý tài khoản crack:</strong> Client này dùng chế độ xác thực <code>offline</code> (không cần mật khẩu Microsoft) và kết nối được mọi server Java bật <code>online-mode=false</code> (server crack, LAN, server riêng, hoặc <code>npm run demo-server</code>). Tự động chuyển sang cầu nối HTTP nếu trình duyệt/proxy chặn WebSocket.
+          <strong>Chế độ đăng nhập kép:</strong> Chọn <strong>Microsoft</strong> ở màn hình chính để vào server bản quyền (<code>online-mode=true</code>, VD: Hypixel) bằng mã OAuth trên <code>microsoft.com/link</code>, hoặc chọn <strong>Offline / Crack</strong> để vào server <code>online-mode=false</code>. Tự động chuyển HTTP Long-Poll nếu WebSocket bị chặn.
         </div>
 
         <div class="connect-grid">
           <div class="field-group">
             <label for="mp-host">Địa chỉ Server (IP / domain)</label>
-            <input id="mp-host" type="text" placeholder="localhost hoặc play.example.com" value="localhost" spellcheck="false" />
+            <input id="mp-host" type="text" placeholder="localhost hoặc mc.hypixel.net" value="localhost" spellcheck="false" />
           </div>
           <div class="field-group">
             <label for="mp-port">Cổng (Port)</label>
@@ -121,9 +143,9 @@
         </div>
 
         <div class="field-group" style="background:rgba(12,16,13,0.5);padding:8px 10px;border-radius:3px;border:1px solid #353d37;">
-          <label for="bridge-url-input">Địa chỉ Bridge Server Node.js (để trống nếu chạy <code>npm start</code> tại máy)</label>
+          <label for="bridge-url-input">Địa chỉ Bridge Server Node.js (mặc định tự dùng Render trên GitHub Pages)</label>
           <div style="display:flex;gap:8px;align-items:center;">
-            <input id="bridge-url-input" type="text" placeholder="Ví dụ: https://craftweb-bridge.onrender.com (bắt buộc khi chơi trên GitHub Pages)" spellcheck="false" />
+            <input id="bridge-url-input" type="text" placeholder="https://craftweb-minecraft.onrender.com" spellcheck="false" />
             <button id="btn-bridge-check" class="mc-btn small" style="white-space:nowrap;">Kiểm tra Bridge</button>
           </div>
         </div>
@@ -145,12 +167,23 @@
     </div>
   </section>
 
-  <!-- Connecting / Status Modal -->
+  <!-- Connecting / Status Modal (with Microsoft Device Code UI) -->
   <section id="screen-connecting" class="overlay-screen dark hidden">
     <div class="modal-panel narrow" style="text-align: center;">
       <h2 id="connecting-title">Đang kết nối...</h2>
       <div id="connecting-spinner" class="loader-cube"></div>
       <p id="connecting-message" style="font-size: 0.88rem; color: #d8e0da; line-height: 1.45;"></p>
+
+      <div id="msa-code-box" class="msa-card hidden">
+        <div class="msa-title">Xác thực tài khoản Microsoft</div>
+        <div class="msa-sub">Mở trang Microsoft chính chủ và nhập mã bên dưới (không nhập mật khẩu tại CraftWeb):</div>
+        <div id="msa-code-value" class="msa-code">----</div>
+        <div class="msa-actions">
+          <button id="btn-msa-copy" class="mc-btn small" type="button">Sao chép mã</button>
+          <a id="btn-msa-open" class="mc-btn primary small" href="https://www.microsoft.com/link" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Mở microsoft.com/link ↗</a>
+        </div>
+      </div>
+
       <div id="connecting-error" class="error-text hidden" style="text-align: left;"></div>
       <div class="connect-actions" style="justify-content: center;">
         <button id="btn-connecting-retry" class="mc-btn primary small hidden">Thử lại</button>

@@ -41,13 +41,22 @@ import { PlayerInventory } from './inventory.js';
 import { WorldSave } from './save.js';
 import { LocalMobSystem } from './mobs.js';
 import { BLOCK_BY_NAME } from './blocks.js';
+import {
+  deleteVersionPack,
+  downloadVersionPack,
+  fetchVersionCatalog,
+  listCachedVersionKeys,
+} from './versions.js';
 
 const STORAGE_KEYS = {
   username: 'craftweb_username',
+  authMode: 'craftweb_auth_mode',
+  selectedVersion: 'craftweb_selected_version',
   servers: 'craftweb_servers',
   bridgeUrl: 'craftweb_bridge_url',
 };
 
+const DEFAULT_BRIDGE_URL = 'https://craftweb-minecraft.onrender.com';
 const IS_STATIC_PAGES_HOST = /\.github\.io$/i.test(location.hostname);
 
 function normalizeBridgeUrl(raw) {
@@ -61,8 +70,10 @@ function normalizeBridgeUrl(raw) {
 
 function getBridgeHttpBase() {
   const input = document.getElementById('bridge-url-input');
-  const raw = input ? input.value : localStorage.getItem(STORAGE_KEYS.bridgeUrl) || '';
-  return normalizeBridgeUrl(raw);
+  const saved = localStorage.getItem(STORAGE_KEYS.bridgeUrl) || '';
+  const raw = (input ? input.value : saved).trim();
+  if (raw) return normalizeBridgeUrl(raw);
+  return IS_STATIC_PAGES_HOST ? DEFAULT_BRIDGE_URL : '';
 }
 
 function getBridgeWsUrl() {
@@ -75,6 +86,12 @@ function getBridgeWsUrl() {
 }
 
 const DEFAULT_SERVERS = [
+  {
+    name: 'Hypixel (Cần tài khoản Microsoft)',
+    host: 'mc.hypixel.net',
+    port: 25565,
+    version: 'auto',
+  },
   {
     name: 'CrossplayVN (Server Crack)',
     host: 'crossplayvn.seedloaf.gg',
@@ -107,6 +124,8 @@ const state = {
   spGamemode: 'creative', // 'creative' | 'survival'
   mpGamemode: 'survival',
   username: localStorage.getItem(STORAGE_KEYS.username) || 'SteveVN',
+  authMode: localStorage.getItem(STORAGE_KEYS.authMode) === 'microsoft' ? 'microsoft' : 'offline',
+  selectedVersion: localStorage.getItem(STORAGE_KEYS.selectedVersion) || '26.1',
   paused: false,
   chatOpen: false,
   inventoryOpen: false,
@@ -1156,6 +1175,7 @@ function updateModeBadge() {
 function showScreen(name) {
   [
     'screen-title',
+    'screen-versions',
     'screen-multiplayer',
     'screen-connecting',
     'screen-pause',
@@ -1168,6 +1188,133 @@ function showScreen(name) {
     $(id)?.classList.add('hidden');
   });
   if (name) $(name)?.classList.remove('hidden');
+}
+
+function applyAuthModeUi(mode) {
+  state.authMode = mode === 'microsoft' ? 'microsoft' : 'offline';
+  localStorage.setItem(STORAGE_KEYS.authMode, state.authMode);
+  const isMs = state.authMode === 'microsoft';
+  $('auth-offline-btn')?.classList.toggle('active', !isMs);
+  $('auth-ms-btn')?.classList.toggle('active', isMs);
+  $('offline-account-fields')?.classList.toggle('hidden', isMs);
+  $('ms-account-fields')?.classList.toggle('hidden', !isMs);
+}
+
+function applySelectedVersionUi(ver) {
+  state.selectedVersion = String(ver || '26.1');
+  localStorage.setItem(STORAGE_KEYS.selectedVersion, state.selectedVersion);
+  const btn = $('btn-open-versions');
+  if (btn) btn.textContent = `Phiên bản: ${state.selectedVersion} ▾`;
+  const sel = $('mp-version');
+  if (sel && Array.from(sel.options).some((o) => o.value === state.selectedVersion)) {
+    sel.value = state.selectedVersion;
+  }
+}
+
+let cachedVersionsSet = new Set(['26.1']);
+let versionCatalogList = [];
+const versionProgress = new Map();
+
+async function openVersionManager() {
+  sound.playClick();
+  showScreen('screen-versions');
+  const listEl = $('version-list');
+  if (listEl) listEl.innerHTML = '<p style="font-size:0.84rem;color:#b4bcb6;">Đang tải danh sách phiên bản...</p>';
+  const [catalog, cached] = await Promise.all([
+    fetchVersionCatalog(getBridgeHttpBase()),
+    listCachedVersionKeys(),
+  ]);
+  versionCatalogList = catalog;
+  cachedVersionsSet = new Set(['26.1', ...cached]);
+  renderVersionManager();
+}
+
+function renderVersionManager() {
+  const listEl = $('version-list');
+  const summaryEl = $('ver-summary');
+  if (!listEl) return;
+  if (summaryEl) {
+    summaryEl.textContent = `Đã lưu ${cachedVersionsSet.size}/${versionCatalogList.length} phiên bản • Đang chọn: MC ${state.selectedVersion}`;
+  }
+  listEl.innerHTML = '';
+
+  for (const v of versionCatalogList) {
+    const isDownloaded = Boolean(v.bundled) || cachedVersionsSet.has(v.version);
+    const isSelected = state.selectedVersion === v.version;
+    const prog = versionProgress.get(v.version);
+
+    const card = document.createElement('div');
+    card.className = `version-card${isSelected ? ' selected' : ''}`;
+    card.innerHTML = `
+      <div class="ver-info">
+        <div class="ver-title-row">
+          <span class="ver-name">${escapeHtml(v.label)}</span>
+          <span class="ver-badge">${escapeHtml(v.tag || 'Java')}</span>
+          ${isDownloaded ? `<span class="ver-badge ok">${v.bundled ? 'Có sẵn' : 'Đã tải ✓'}</span>` : ''}
+          ${isSelected ? '<span class="ver-badge ok">Đang dùng</span>' : ''}
+        </div>
+        <div class="ver-meta">Protocol ${v.protocol ?? '?'} • ${v.blockCount ?? '?'} khối • ${v.itemCount ?? '?'} vật phẩm</div>
+        ${prog !== undefined ? `<div class="ver-progress"><div class="ver-progress-fill" style="width:${prog}%"></div></div>` : ''}
+      </div>
+      <div class="ver-actions"></div>
+    `;
+
+    const actions = card.querySelector('.ver-actions');
+    if (isDownloaded) {
+      const useBtn = document.createElement('button');
+      useBtn.className = `mc-btn small${isSelected ? '' : ' primary'}`;
+      useBtn.textContent = isSelected ? 'Đang chọn' : 'Chọn dùng';
+      useBtn.disabled = isSelected;
+      useBtn.addEventListener('click', () => {
+        applySelectedVersionUi(v.version);
+        sound.playClick();
+        showToast(`Đã chuyển sang MC ${v.version}`);
+        renderVersionManager();
+      });
+      actions.appendChild(useBtn);
+
+      if (!v.bundled) {
+        const delBtn = document.createElement('button');
+        delBtn.className = 'mc-btn danger small';
+        delBtn.textContent = 'Xóa';
+        delBtn.addEventListener('click', async () => {
+          await deleteVersionPack(v.version);
+          cachedVersionsSet.delete(v.version);
+          if (state.selectedVersion === v.version) applySelectedVersionUi('26.1');
+          sound.playClick();
+          renderVersionManager();
+        });
+        actions.appendChild(delBtn);
+      }
+    } else {
+      const dlBtn = document.createElement('button');
+      dlBtn.className = 'mc-btn primary small';
+      dlBtn.textContent = prog !== undefined ? `Đang tải ${prog}%` : 'Tải & Chọn';
+      dlBtn.disabled = prog !== undefined;
+      dlBtn.addEventListener('click', async () => {
+        versionProgress.set(v.version, 5);
+        renderVersionManager();
+        try {
+          await downloadVersionPack(v.version, getBridgeHttpBase(), (pct) => {
+            versionProgress.set(v.version, pct);
+            renderVersionManager();
+          });
+          versionProgress.delete(v.version);
+          cachedVersionsSet.add(v.version);
+          applySelectedVersionUi(v.version);
+          sound.playCraft();
+          showToast(`Đã tải & chọn MC ${v.version}!`);
+        } catch (err) {
+          versionProgress.delete(v.version);
+          showToast(err.message);
+        }
+        renderVersionManager();
+      });
+      actions.appendChild(dlBtn);
+    }
+
+    listEl.appendChild(card);
+  }
 }
 
 function setAudioEnabled(on) {
@@ -1536,9 +1683,10 @@ async function runHttpPollLoop(sid) {
 function connectMultiplayer(rawHost, rawPort, version) {
   const host = String(rawHost || '').trim();
   const port = Number(rawPort) || 25565;
+  const authMode = state.authMode === 'microsoft' ? 'microsoft' : 'offline';
   const username = ($('username-input').value || state.username).trim();
 
-  if (!/^[a-zA-Z0-9_]{3,16}$/.test(username)) {
+  if (authMode === 'offline' && !/^[a-zA-Z0-9_]{3,16}$/.test(username)) {
     showMpFeedback('Tên người chơi crack phải dài 3–16 ký tự và chỉ gồm chữ cái, số hoặc dấu gạch dưới (_).');
     return;
   }
@@ -1550,18 +1698,21 @@ function connectMultiplayer(rawHost, rawPort, version) {
   const base = getBridgeHttpBase();
   if (!base && IS_STATIC_PAGES_HOST) {
     showMpFeedback(
-      'Bạn đang ở bản GitHub Pages tĩnh. Hãy nhập URL Bridge Server Node.js (VD: https://ten-app.onrender.com) ở ô phía trên để vào server Minecraft thật, hoặc bấm Chơi đơn để chơi ngay trên web!',
+      'Hãy nhập URL Bridge Server Node.js (mặc định: https://craftweb-minecraft.onrender.com) để vào server Minecraft thật.',
       true
     );
     return;
   }
-  if (base) {
+  if (base && base !== DEFAULT_BRIDGE_URL) {
     localStorage.setItem(STORAGE_KEYS.bridgeUrl, base);
   }
 
-  state.username = username;
-  localStorage.setItem(STORAGE_KEYS.username, username);
-  state.lastConnectParams = { host, port, version: version || 'auto' };
+  if (authMode === 'offline') {
+    state.username = username;
+    localStorage.setItem(STORAGE_KEYS.username, username);
+  }
+  const targetVer = version || state.selectedVersion || 'auto';
+  state.lastConnectParams = { host, port, version: targetVer };
   showMpFeedback('');
   sound.ensure();
   sound.playClick();
@@ -1570,16 +1721,20 @@ function connectMultiplayer(rawHost, rawPort, version) {
   disconnectWsQuietly();
   showScreen('screen-connecting');
   $('connecting-title').textContent = `Đang kết nối tới ${host}:${port}`;
-  $('connecting-message').textContent = `Đang mở cầu nối tới server cho tài khoản offline "${username}"...`;
+  $('connecting-message').textContent = authMode === 'microsoft'
+    ? 'Đang mở cầu nối & yêu cầu mã xác thực Microsoft OAuth...'
+    : `Đang mở cầu nối tới server cho tài khoản offline "${username}"...`;
   $('connecting-error').classList.add('hidden');
+  $('msa-code-box')?.classList.add('hidden');
   $('btn-connecting-retry').classList.add('hidden');
   $('connecting-spinner').classList.remove('hidden');
 
   const connectPayload = {
     type: 'connect',
+    auth: authMode,
     host,
     port,
-    version: version || 'auto',
+    version: targetVer,
     username,
   };
 
@@ -1649,6 +1804,7 @@ function connectMultiplayer(rawHost, rawPort, version) {
 
 function showConnectingError(errText) {
   $('connecting-spinner').classList.add('hidden');
+  $('msa-code-box')?.classList.add('hidden');
   $('connecting-title').textContent = 'Không thể kết nối';
   $('connecting-error').textContent = errText;
   $('connecting-error').classList.remove('hidden');
@@ -1659,7 +1815,19 @@ function handleBridgeMessage(msg) {
   switch (msg.type) {
     case 'status':
       $('connecting-message').textContent = msg.message || 'Đang kết nối...';
+      if (msg.stage === 'login') $('msa-code-box')?.classList.add('hidden');
       break;
+    case 'msa_code': {
+      $('connecting-title').textContent = 'Đăng nhập Microsoft';
+      $('connecting-message').textContent = 'Mở liên kết Microsoft bên dưới và nhập mã xác nhận để tiếp tục vào server.';
+      const box = $('msa-code-box');
+      const codeEl = $('msa-code-value');
+      const linkEl = $('btn-msa-open');
+      if (codeEl) codeEl.textContent = msg.userCode || '----';
+      if (linkEl) linkEl.href = msg.verificationUri || 'https://www.microsoft.com/link';
+      box?.classList.remove('hidden');
+      break;
+    }
     case 'error':
       if (state.mode === 'multiplayer') {
         addChatLine(`[Lỗi] ${msg.message}`, 'error');
@@ -1668,6 +1836,7 @@ function handleBridgeMessage(msg) {
       }
       break;
     case 'joined':
+      $('msa-code-box')?.classList.add('hidden');
       state.mode = 'multiplayer';
       state.serverInfo = {
         host: msg.host,
@@ -1692,7 +1861,8 @@ function handleBridgeMessage(msg) {
       $('touch-controls').classList.add('active');
       $('chat-messages').innerHTML = '';
       const modeTag = state.bridgeMode === 'http' ? 'HTTP Bridge' : 'WebSocket';
-      addChatLine(`Đã vào server ${msg.host}:${msg.port} (MC ${msg.version}, ${modeTag}) với tài khoản crack "${msg.username}".`, 'system');
+      const authTag = msg.auth === 'microsoft' ? 'tài khoản Microsoft' : 'tài khoản crack';
+      addChatLine(`Đã vào server ${msg.host}:${msg.port} (MC ${msg.version}, ${modeTag}) với ${authTag} "${msg.username}".`, 'system');
       addChatLine('Nếu server yêu cầu đăng nhập (AuthMe), mở chat và gõ /register hoặc /login.', 'system');
       updateModeBadge();
       renderHotbar();
@@ -2277,6 +2447,33 @@ function placeTargetBlock() {
 }
 
 // Event Listeners — Menus & Buttons
+applyAuthModeUi(state.authMode);
+applySelectedVersionUi(state.selectedVersion);
+$('auth-offline-btn')?.addEventListener('click', () => {
+  applyAuthModeUi('offline');
+  sound.playClick();
+});
+$('auth-ms-btn')?.addEventListener('click', () => {
+  applyAuthModeUi('microsoft');
+  sound.playClick();
+});
+$('btn-open-versions')?.addEventListener('click', openVersionManager);
+$('btn-ver-close')?.addEventListener('click', () => {
+  sound.playClick();
+  showScreen('screen-title');
+});
+$('btn-msa-copy')?.addEventListener('click', async () => {
+  const code = $('msa-code-value')?.textContent?.trim() || '';
+  if (!code || code === '----') return;
+  try {
+    await navigator.clipboard.writeText(code);
+    $('btn-msa-copy').textContent = 'Đã sao chép ✓';
+    setTimeout(() => { if ($('btn-msa-copy')) $('btn-msa-copy').textContent = 'Sao chép mã'; }, 1800);
+  } catch {
+    showToast(`Mã Microsoft: ${code}`);
+  }
+});
+
 $('btn-singleplayer').addEventListener('click', startSingleplayer);
 $('btn-sp-mode').addEventListener('click', () => {
   state.spGamemode = state.spGamemode === 'creative' ? 'survival' : 'creative';
@@ -2335,27 +2532,29 @@ $('btn-mp-refresh-all').addEventListener('click', () => {
 
 const bridgeInput = $('bridge-url-input');
 if (bridgeInput) {
-  bridgeInput.value = localStorage.getItem(STORAGE_KEYS.bridgeUrl) || '';
+  const savedBridge = localStorage.getItem(STORAGE_KEYS.bridgeUrl) || '';
+  bridgeInput.value = savedBridge || (IS_STATIC_PAGES_HOST ? DEFAULT_BRIDGE_URL : '');
   bridgeInput.addEventListener('change', () => {
     const clean = normalizeBridgeUrl(bridgeInput.value);
     bridgeInput.value = clean;
-    if (clean) localStorage.setItem(STORAGE_KEYS.bridgeUrl, clean);
+    if (clean && clean !== DEFAULT_BRIDGE_URL) localStorage.setItem(STORAGE_KEYS.bridgeUrl, clean);
     else localStorage.removeItem(STORAGE_KEYS.bridgeUrl);
   });
 }
 $('btn-bridge-check')?.addEventListener('click', async () => {
   const base = getBridgeHttpBase();
   if (!base && IS_STATIC_PAGES_HOST) {
-    showMpFeedback('Hãy nhập URL Bridge Server Node.js (VD: https://ten-app.onrender.com) trước khi kiểm tra.', true);
+    showMpFeedback('Hãy nhập URL Bridge Server Node.js (mặc định: https://craftweb-minecraft.onrender.com).', true);
     return;
   }
-  if (base) localStorage.setItem(STORAGE_KEYS.bridgeUrl, base);
+  if (base && base !== DEFAULT_BRIDGE_URL) localStorage.setItem(STORAGE_KEYS.bridgeUrl, base);
   showMpFeedback(`Đang kiểm tra Bridge Server tại ${base || location.origin}...`, false);
   try {
     const res = await fetch(`${base}/api/health`);
     const data = await res.json();
     if (data?.ok) {
-      showMpFeedback(`Bridge OK! Hỗ trợ: ${(data.transports || ['ws']).join(', ')} (${base || location.origin}).`, false);
+      const auths = Array.isArray(data.authModes) ? data.authModes.join(', ') : 'offline';
+      showMpFeedback(`Bridge OK! Auth: ${auths} • Transports: ${(data.transports || ['ws']).join(', ')} (${base || location.origin}).`, false);
     } else {
       showMpFeedback('Bridge phản hồi nhưng không hợp lệ.', true);
     }
@@ -2366,6 +2565,7 @@ $('btn-bridge-check')?.addEventListener('click', async () => {
 
 $('btn-connecting-cancel').addEventListener('click', () => {
   disconnectWsQuietly();
+  $('msa-code-box')?.classList.add('hidden');
   showScreen('screen-multiplayer');
   renderServerList();
 });
