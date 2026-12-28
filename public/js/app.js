@@ -419,39 +419,95 @@ function buildLocalWorld(seed = 2026, applySave = false) {
 buildLocalWorld();
 
 // Draw deterministic pixel avatar preview for the cracked username
+function drawFullBodySkin(name, canvasId) {
+  const c = $(canvasId);
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, c.width, c.height);
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (Math.imul(h, 31) + name.charCodeAt(i)) | 0;
+  const hairs = ['#23201c', '#4a2e16', '#a87c32', '#6b2a22', '#3d568c'];
+  const eyeColors = ['#c83b3b', '#2ea3c8', '#5aa340', '#7e5cc4', '#334d7a'];
+  const shirts = ['#f4f5f7', '#2ea3c8', '#5aa340', '#c85b35', '#7e5cc4'];
+  const pants = ['#e6e9ee', '#334d7a', '#2e3440', '#5a4332', '#3b4f6e'];
+  const hair = hairs[Math.abs(h) % hairs.length];
+  const eye = eyeColors[Math.abs(h >> 3) % eyeColors.length];
+  const shirt = shirts[Math.abs(h >> 3) % shirts.length];
+  const pant = pants[Math.abs(h >> 6) % pants.length];
+  const skin = '#f2c7a8';
+
+  // Head (8x8 centered at x=4, y=0)
+  ctx.fillStyle = skin;
+  ctx.fillRect(4, 0, 8, 8);
+  ctx.fillStyle = hair;
+  ctx.fillRect(4, 0, 8, 2);
+  ctx.fillRect(4, 2, 1, 3);
+  ctx.fillRect(11, 2, 1, 3);
+  // Eyes
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(5, 4, 2, 2);
+  ctx.fillRect(9, 4, 2, 2);
+  ctx.fillStyle = eye;
+  ctx.fillRect(6, 4, 1, 2);
+  ctx.fillRect(9, 4, 1, 2);
+  // Torso (8x12 at x=4, y=8)
+  ctx.fillStyle = shirt;
+  ctx.fillRect(4, 8, 8, 12);
+  ctx.fillStyle = 'rgba(0,0,0,0.08)';
+  ctx.fillRect(4, 19, 8, 1);
+  // Arms (4x12 each side)
+  ctx.fillStyle = shirt;
+  ctx.fillRect(0, 8, 4, 5);
+  ctx.fillRect(12, 8, 4, 5);
+  ctx.fillStyle = skin;
+  ctx.fillRect(0, 13, 4, 7);
+  ctx.fillRect(12, 13, 4, 7);
+  // Legs (4x12 each)
+  ctx.fillStyle = pant;
+  ctx.fillRect(4, 20, 4, 10);
+  ctx.fillRect(8, 20, 4, 10);
+  // Shoes
+  ctx.fillStyle = '#1d2229';
+  ctx.fillRect(4, 30, 4, 2);
+  ctx.fillRect(8, 30, 4, 2);
+}
+
 function drawAvatar(name, canvasId = 'avatar-preview') {
   const c = $(canvasId);
   if (!c) return;
   const ctx = c.getContext('2d');
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (Math.imul(h, 31) + name.charCodeAt(i)) | 0;
-  const hairs = ['#4a2e16', '#26201a', '#a87c32', '#6b2a22', '#3d568c'];
-  const shirts = ['#2ea3c8', '#5aa340', '#c85b35', '#7e5cc4', '#d4a32c'];
-  const skin = '#d9a77e';
+  const hairs = ['#23201c', '#4a2e16', '#a87c32', '#6b2a22', '#3d568c'];
+  const eyeColors = ['#c83b3b', '#2ea3c8', '#5aa340', '#7e5cc4', '#334d7a'];
+  const skin = '#f2c7a8';
   const hair = hairs[Math.abs(h) % hairs.length];
-  const shirt = shirts[Math.abs(h >> 3) % shirts.length];
+  const eye = eyeColors[Math.abs(h >> 3) % eyeColors.length];
 
   ctx.fillStyle = skin;
   ctx.fillRect(0, 0, 8, 8);
   // Hair top & sides
   ctx.fillStyle = hair;
   ctx.fillRect(0, 0, 8, 2);
-  ctx.fillRect(0, 2, 1, 1);
-  ctx.fillRect(7, 2, 1, 1);
+  ctx.fillRect(0, 2, 1, 3);
+  ctx.fillRect(7, 2, 1, 3);
   // Eyes
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(1, 3, 1, 1);
-  ctx.fillRect(6, 3, 1, 1);
-  ctx.fillStyle = shirt;
-  ctx.fillRect(2, 3, 1, 1);
-  ctx.fillRect(5, 3, 1, 1);
-  // Nose & mouth
-  ctx.fillStyle = '#b9835b';
-  ctx.fillRect(3, 4, 2, 1);
-  ctx.fillStyle = '#75462b';
-  ctx.fillRect(2, 5, 4, 1);
-  ctx.fillRect(2, 6, 1, 1);
-  ctx.fillRect(5, 6, 1, 1);
+  ctx.fillRect(1, 4, 2, 2);
+  ctx.fillRect(5, 4, 2, 2);
+  ctx.fillStyle = eye;
+  ctx.fillRect(2, 4, 1, 2);
+  ctx.fillRect(5, 4, 1, 2);
+  // Subtle blush/mouth
+  ctx.fillStyle = '#dfa986';
+  ctx.fillRect(3, 6, 2, 1);
+
+  if (canvasId === 'avatar-preview') {
+    drawFullBodySkin(name, 'zl-body-preview');
+    drawFullBodySkin(name, 'zl-bg-skin');
+    const nmEl = $('zl-account-name');
+    if (nmEl && state.authMode !== 'microsoft') nmEl.textContent = name;
+  }
 }
 
 $('username-input').value = state.username;
@@ -1175,6 +1231,8 @@ function updateModeBadge() {
 function showScreen(name) {
   [
     'screen-title',
+    'screen-account',
+    'screen-zl-settings',
     'screen-versions',
     'screen-multiplayer',
     'screen-connecting',
@@ -1198,13 +1256,19 @@ function applyAuthModeUi(mode) {
   $('auth-ms-btn')?.classList.toggle('active', isMs);
   $('offline-account-fields')?.classList.toggle('hidden', isMs);
   $('ms-account-fields')?.classList.toggle('hidden', !isMs);
+  const nm = $('zl-account-name');
+  const sub = $('zl-account-sub');
+  if (nm) nm.textContent = isMs ? 'Tài khoản Microsoft' : state.username;
+  if (sub) sub.textContent = isMs ? 'OAuth • microsoft.com/link' : 'Tài khoản offline';
 }
 
 function applySelectedVersionUi(ver) {
   state.selectedVersion = String(ver || '26.1');
   localStorage.setItem(STORAGE_KEYS.selectedVersion, state.selectedVersion);
-  const btn = $('btn-open-versions');
-  if (btn) btn.textContent = `Phiên bản: ${state.selectedVersion} ▾`;
+  const vt = $('zl-ver-title');
+  const vs = $('zl-ver-sub');
+  if (vt) vt.textContent = `MC ${state.selectedVersion}`;
+  if (vs) vs.textContent = `${state.selectedVersion} • Đã sẵn sàng`;
   const sel = $('mp-version');
   if (sel && Array.from(sel.options).some((o) => o.value === state.selectedVersion)) {
     sel.value = state.selectedVersion;
@@ -2475,9 +2539,50 @@ $('auth-ms-btn')?.addEventListener('click', () => {
   sound.playClick();
 });
 $('btn-open-versions')?.addEventListener('click', openVersionManager);
+$('zl-version-card')?.addEventListener('click', openVersionManager);
 $('btn-ver-close')?.addEventListener('click', () => {
   sound.playClick();
   showScreen('screen-title');
+});
+$('btn-zl-accounts')?.addEventListener('click', () => {
+  sound.playClick();
+  showScreen('screen-account');
+});
+$('zl-account-card')?.addEventListener('click', () => {
+  sound.playClick();
+  showScreen('screen-account');
+});
+$('btn-account-close')?.addEventListener('click', () => {
+  sound.playClick();
+  applyAuthModeUi(state.authMode);
+  drawAvatar(state.username);
+  showScreen('screen-title');
+});
+$('btn-zl-folder')?.addEventListener('click', () => {
+  sound.playClick();
+  $('rp-file-input')?.click();
+});
+$('btn-zl-settings')?.addEventListener('click', () => {
+  sound.playClick();
+  showScreen('screen-zl-settings');
+});
+$('btn-zl-settings-close')?.addEventListener('click', () => {
+  sound.playClick();
+  showScreen('screen-title');
+});
+$('btn-zl-fs-settings')?.addEventListener('click', () => {
+  sound.playClick();
+  enterFullscreenLandscape();
+});
+$('btn-zl-open-mp')?.addEventListener('click', () => {
+  sound.playClick();
+  showScreen('screen-multiplayer');
+  renderServerList();
+  showMpFeedback('');
+});
+$('btn-zl-open-rp')?.addEventListener('click', () => {
+  sound.playClick();
+  $('rp-file-input')?.click();
 });
 $('btn-msa-copy')?.addEventListener('click', async () => {
   const code = $('msa-code-value')?.textContent?.trim() || '';
@@ -2494,7 +2599,8 @@ $('btn-msa-copy')?.addEventListener('click', async () => {
 $('btn-singleplayer').addEventListener('click', startSingleplayer);
 $('btn-sp-mode').addEventListener('click', () => {
   state.spGamemode = state.spGamemode === 'creative' ? 'survival' : 'creative';
-  $('btn-sp-mode').textContent = `Chế độ: ${state.spGamemode === 'creative' ? 'Sáng tạo' : 'Sinh tồn'}`;
+  const lbl = $('zl-mode-short');
+  if (lbl) lbl.textContent = state.spGamemode === 'creative' ? 'Sáng tạo' : 'Sinh tồn';
   sound.playClick();
 });
 $('btn-toggle-audio-menu').addEventListener('click', () => setAudioEnabled(!sound.enabled));
