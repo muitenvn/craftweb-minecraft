@@ -42,13 +42,13 @@ export class WorldSave {
   }
 
   setMeta(meta) {
-    this.meta = meta;
+    this.meta = { ...(this.meta || {}), ...(meta || {}) };
     this.scheduleSave();
   }
 
   scheduleSave() {
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.flush(), 700);
+    this.timer = setTimeout(() => this.flush(), 500);
   }
 
   flush() {

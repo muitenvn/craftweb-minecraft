@@ -202,12 +202,14 @@
 
     <div class="hud-bottom">
       <div id="item-toast" class="item-toast"></div>
+      <div id="armor-bar" class="armor-bar hidden"></div>
       <div id="vitals-row" class="vitals-row hidden">
         <span id="hearts-bar" class="hearts-bar"></span>
         <span id="food-bar" class="food-bar"></span>
       </div>
       <div id="xp-bar" class="xp-bar hidden">
         <div id="xp-fill" class="xp-fill"></div>
+        <span id="xp-level" class="xp-level"></span>
       </div>
       <div id="hotbar" class="hotbar"></div>
     </div>
@@ -246,30 +248,117 @@
   <div id="hurt-flash" style="position:fixed;inset:0;pointer-events:none;z-index:11;background:rgba(200,25,20,0.42);opacity:0;transition:opacity 0.2s;"></div>
   <div id="underwater-overlay" style="position:fixed;inset:0;pointer-events:none;z-index:9;background:rgba(20,76,160,0.42);opacity:0;transition:opacity 0.15s;"></div>
 
-  <!-- Inventory / Creative Block Picker / Crafting -->
+  <!-- Survival Inventory & Real 2x2 / 3x3 Crafting Grid -->
   <section id="screen-inventory" class="overlay-screen dark hidden">
-    <div class="modal-panel">
+    <div class="modal-panel surv-modal">
       <div class="modal-header">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <h2 id="inv-title">Kho khối (MC 26.1)</h2>
-          <button id="tab-inv-blocks" class="mc-btn small primary">Kho đồ</button>
-          <button id="tab-inv-craft" class="mc-btn small">Chế tạo</button>
+          <h2 id="inv-title">Túi đồ &amp; Chế tạo (2×2)</h2>
+          <button id="btn-recipe-book" class="mc-btn small primary">Sách công thức</button>
+          <span class="inv-tip">Chuột trái: chuyển/đổi • Chuột phải: chia đôi/đặt 1</span>
         </div>
         <button id="btn-inv-close" class="mc-btn small">Đóng (E)</button>
       </div>
-      <div id="inv-search-row" style="display:flex;gap:8px;align-items:center;">
-        <input id="inv-search" type="text" placeholder="Tìm khối / dụng cụ (VD: cherry, sword, pickaxe, wool...)" autocomplete="off" spellcheck="false" />
-        <span id="inv-count" style="font-size:0.75rem;color:#b4bcb6;white-space:nowrap;"></span>
+
+      <div class="surv-layout">
+        <div class="surv-main">
+          <div class="surv-top-row">
+            <div class="armor-col">
+              <div id="inv-armor-grid" class="armor-col"></div>
+              <div id="inv-armor-def" class="armor-defense-badge">🛡 0/20</div>
+            </div>
+
+            <div class="char-preview-box">
+              <canvas id="inv-avatar-preview" width="8" height="8"></canvas>
+              <span id="inv-player-name">SteveVN</span>
+            </div>
+
+            <div class="craft-station">
+              <div class="craft-station-title">
+                <span id="craft-grid-label">Chế tạo 2×2</span>
+                <button id="btn-craft-clear" class="mc-btn small" style="padding:2px 6px;font-size:0.65rem;" title="Trả đồ về túi">↩ Thu hồi</button>
+              </div>
+              <div class="craft-station-row">
+                <div id="inv-craft-grid" class="craft-grid-ui grid-2"></div>
+                <span class="craft-arrow">➜</span>
+                <div id="inv-craft-result" class="inv-slot result-slot" title="Kết quả chế tạo"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="slot-section-label">
+            <span>Ba lô (27 ô)</span>
+            <span id="inv-cursor-hint" style="color:#ffe87a;"></span>
+          </div>
+          <div id="inv-backpack-grid" class="inv-slots-grid"></div>
+
+          <div class="slot-section-label"><span>Thanh nhanh (Hotbar)</span></div>
+          <div id="inv-hotbar-grid" class="inv-slots-grid"></div>
+        </div>
+
+        <aside id="recipe-book-panel" class="recipe-book-panel">
+          <div class="recipe-book-head">
+            <span>Sách công thức</span>
+            <button id="btn-rb-filter" class="mc-btn small" style="padding:2px 6px;font-size:0.65rem;">Đủ đồ: Tắt</button>
+          </div>
+          <div id="recipe-book-list" class="recipe-book-scroll"></div>
+        </aside>
       </div>
-      <div class="modal-body-scroll">
+    </div>
+  </section>
+
+  <!-- Creative Inventory (Category Tabs + Search + Editable Hotbar + Trash) -->
+  <section id="screen-creative" class="overlay-screen dark hidden">
+    <div class="modal-panel surv-modal">
+      <div class="modal-header">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <h2 id="creative-title">Kho Sáng tạo</h2>
+          <span id="creative-count" style="font-size:0.75rem;color:#b4bcb6;white-space:nowrap;"></span>
+        </div>
+        <button id="btn-creative-close" class="mc-btn small">Đóng (E)</button>
+      </div>
+
+      <div id="creative-tabs" class="creative-tabs"></div>
+
+      <div style="display:flex;gap:8px;align-items:center;">
+        <input id="inv-search" type="text" placeholder="Tìm khối / công cụ / giáp / thức ăn..." autocomplete="off" spellcheck="false" />
+      </div>
+
+      <div class="modal-body-scroll" style="max-height:46dvh;">
         <div id="inv-grid" class="inv-grid"></div>
-        <div id="craft-panel" class="craft-panel hidden">
-          <p id="craft-tier-label" style="font-size:0.8rem;color:#ffe87a;margin-bottom:6px;"></p>
-          <div id="craft-list" class="craft-list"></div>
+      </div>
+
+      <div class="creative-footer">
+        <div class="creative-hotbar-wrap">
+          <span style="font-size:0.72rem;color:#b8c2ba;font-weight:700;">Hotbar:</span>
+          <div id="creative-hotbar-grid" class="inv-slots-grid"></div>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button id="btn-creative-trash" class="trash-btn" title="Xóa ô đang chọn">🗑 Xóa ô</button>
+          <button id="btn-creative-clear" class="trash-btn" title="Xóa sạch hotbar">Xóa hết</button>
         </div>
       </div>
     </div>
   </section>
+
+  <!-- Chest Storage Modal (27 slots persistent per coordinate) -->
+  <section id="screen-chest" class="overlay-screen dark hidden">
+    <div class="modal-panel surv-modal" style="max-width:440px !important;">
+      <div class="modal-header">
+        <h2>Rương đồ (27 ô)</h2>
+        <button id="btn-chest-close" class="mc-btn small">Đóng</button>
+      </div>
+      <div class="slot-section-label"><span>Bên trong rương</span><span id="chest-coord-label" style="font-family:monospace;font-size:0.68rem;"></span></div>
+      <div id="chest-slots-grid" class="inv-slots-grid"></div>
+      <div class="slot-section-label"><span>Ba lô (27 ô)</span></div>
+      <div id="chest-backpack-grid" class="inv-slots-grid"></div>
+      <div class="slot-section-label"><span>Thanh nhanh (Hotbar)</span></div>
+      <div id="chest-hotbar-grid" class="inv-slots-grid"></div>
+    </div>
+  </section>
+
+  <!-- Floating cursor item when dragging/moving stacks -->
+  <div id="cursor-item" class="cursor-item hidden"></div>
 
   <!-- Furnace Smelting Modal -->
   <section id="screen-furnace" class="overlay-screen dark hidden">

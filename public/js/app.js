@@ -28,6 +28,7 @@ import { sound } from './audio.js';
 import {
   ITEM_DEFS,
   getAttackDamage,
+  getBlockCategory,
   getBlockDrops,
   getItemDef,
   getItemIdByName,
@@ -35,7 +36,8 @@ import {
   getToolBreakSpeed,
   isItemId,
 } from './items.js';
-import { CRAFT_RECIPES, SMELT_RECIPES } from './crafting.js';
+import { CRAFT_RECIPES, SMELT_RECIPES, matchGridRecipe } from './crafting.js';
+import { PlayerInventory } from './inventory.js';
 import { WorldSave } from './save.js';
 import { LocalMobSystem } from './mobs.js';
 import { BLOCK_BY_NAME } from './blocks.js';
@@ -123,8 +125,14 @@ const state = {
   playerList: [],
   chatHistory: [],
   chatHistIdx: -1,
-  hotbar: DEFAULT_HOTBAR.map((id) => ({ id, count: 64 })),
   heldSlot: 0,
+  spawnPos: null,
+  cursorItem: null,
+  activeChestKey: null,
+  activeCraftTier: 2,
+  recipeBookOpen: true,
+  rbOnlyCraftable: false,
+  activeCreativeCat: 'all',
   lastMoveSend: 0,
   toastTimer: null,
   ws: null,
@@ -143,6 +151,21 @@ const state = {
   fps: 60,
   panoramaAngle: 0,
 };
+
+const playerInv = new PlayerInventory();
+Object.defineProperty(state, 'hotbar', {
+  get() { return playerInv.hotbar; },
+  set(arr) {
+    playerInv.hotbar = Array.isArray(arr)
+      ? Array.from({ length: 9 }, (_, i) => {
+          const s = arr[i];
+          return s && s.id > 0 ? { ...s } : null;
+        })
+      : new Array(9).fill(null);
+  },
+});
+playerInv.hotbar = DEFAULT_HOTBAR.map((id) => ({ id, count: 64 }));
+const cropTimers = new Map(); // "x,y,z" -> seconds remaining until mature wheat
 
 // Load saved servers
 function loadServers() {
@@ -277,7 +300,12 @@ function triggerHurtFlash() {
 
 function applyPlayerDamage(dmg, knockX = 0, knockZ = 0) {
   if (state.mode !== 'singleplayer' || state.spGamemode !== 'survival' || dmg <= 0 || state.dead) return;
-  state.health = Math.max(0, state.health - dmg);
+  const armorPts = playerInv.getArmorPoints();
+  const reduced = Math.max(1, Math.round(dmg * (1 - armorPts * 0.032)));
+  if (armorPts > 0) {
+    playerInv.damageArmor(Math.max(1, Math.floor(dmg / 4)));
+  }
+  state.health = Math.max(0, state.health - reduced);
   sound.playHurt();
   triggerHurtFlash();
   if (knockX || knockZ) {
@@ -294,11 +322,53 @@ function applyPlayerDamage(dmg, knockX = 0, knockZ = 0) {
   }
 }
 
+function addXp(amount) {
+  if (state.mode !== 'singleplayer' || state.spGamemode !== 'survival' || amount <= 0) return;
+  state.xpProgress += amount;
+  let leveled = false;
+  while (state.xpProgress >= 1) {
+    state.xpProgress -= 1;
+    state.xpLevel += 1;
+    leveled = true;
+  }
+  if (leveled) {
+    sound.playCraft();
+    showToast(`Lên cấp XP ${state.xpLevel}!`);
+  }
+  renderVitals();
+  saveLocalMeta();
+}
+
+function explodeAt(ex, ey, ez, radius = 2) {
+  sound.playExplode();
+  for (let dx = -radius; dx <= radius; dx++) {
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dz = -radius; dz <= radius; dz++) {
+        if (dx * dx + dy * dy + dz * dz <= radius * radius + 1) {
+          const bx = Math.floor(ex) + dx;
+          const by = Math.floor(ey) + dy;
+          const bz = Math.floor(ez) + dz;
+          const bid = world.getBlock(bx, by, bz);
+          if (bid !== 0 && getBlockDef(bid).hardness >= 0) {
+            world.setBlock(bx, by, bz, 0);
+            worldSave.recordBlock(bx, by, bz, 0);
+            particles.burst(bx, by, bz, bid, 3);
+          }
+        }
+      }
+    }
+  }
+  const pd = Math.hypot(player.pos.x - ex, player.pos.y - ey, player.pos.z - ez);
+  if (pd < radius + 3.5) {
+    applyPlayerDamage(Math.max(2, Math.round((radius + 3.5 - pd) * 2.2)), player.pos.x - ex, player.pos.z - ez);
+  }
+}
+
 player.onFallDamage = (dmg) => applyPlayerDamage(dmg);
 player.onVoidFall = () => {
   if (state.mode === 'singleplayer') {
-    const sy = getTerrainHeight(0, 0, worldSave.seed) + 2;
-    player.reset(0.5, sy, 0.5);
+    const sp = state.spawnPos || { x: 0.5, y: getTerrainHeight(0, 0, worldSave.seed) + 2, z: 0.5 };
+    player.reset(sp.x, sp.y, sp.z);
     addChatLine('Bạn đã rơi xuống vực và được đưa về điểm hồi sinh.', 'system');
   }
 };
@@ -330,8 +400,9 @@ function buildLocalWorld(seed = 2026, applySave = false) {
 buildLocalWorld();
 
 // Draw deterministic pixel avatar preview for the cracked username
-function drawAvatar(name) {
-  const c = $('avatar-preview');
+function drawAvatar(name, canvasId = 'avatar-preview') {
+  const c = $(canvasId);
+  if (!c) return;
   const ctx = c.getContext('2d');
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (Math.imul(h, 31) + name.charCodeAt(i)) | 0;
@@ -389,63 +460,38 @@ function getEntryName(id) {
 function resolveAnyIdByName(name) {
   return getItemIdByName(name) || (BLOCK_BY_NAME.get(name)?.id ?? 0);
 }
-function addItemToInv(id, count = 1, label = null) {
-  if (!id || count <= 0) return;
-  const maxStack = isItemId(id) ? (getItemDef(id)?.stack ?? 64) : 64;
-  // Stack onto existing hotbar slot first
-  for (const s of state.hotbar) {
-    if (s && s.id === id && s.count < maxStack) {
-      const add = Math.min(maxStack - s.count, count);
-      s.count += add;
-      count -= add;
-      if (count <= 0) { renderHotbar(); saveLocalMeta(); return; }
-    }
-  }
-  // Empty hotbar slot
-  for (let i = 0; i < 9 && count > 0; i++) {
-    if (!state.hotbar[i] || state.hotbar[i].id === 0) {
-      const add = Math.min(maxStack, count);
-      state.hotbar[i] = { id, count: add, displayName: label || getEntryLabel(id) };
-      count -= add;
-    }
-  }
+function addItemToInv(id, count = 1, dur = undefined) {
+  if (!id || count <= 0) return count;
+  const leftover = playerInv.addItem(id, count, dur);
   renderHotbar();
   saveLocalMeta();
+  return leftover;
 }
 function countItemByName(name) {
   if (state.mode === 'singleplayer' && state.spGamemode === 'creative') return 999;
-  let total = 0;
-  for (const s of state.hotbar) {
-    if (s && s.id > 0 && getEntryName(s.id) === name) total += s.count || 0;
-  }
-  return total;
+  return playerInv.countByMatcher((id) => getEntryName(id) === name);
 }
 function consumeItemByName(name, count = 1) {
   if (state.mode === 'singleplayer' && state.spGamemode === 'creative') return true;
-  if (countItemByName(name) < count) return false;
-  let rem = count;
-  for (let i = 0; i < 9 && rem > 0; i++) {
-    const s = state.hotbar[i];
-    if (s && s.id > 0 && getEntryName(s.id) === name) {
-      const take = Math.min(s.count, rem);
-      s.count -= take;
-      rem -= take;
-      if (s.count <= 0) state.hotbar[i] = { id: 0, count: 0 };
-    }
+  const ok = playerInv.consumeByMatcher((id) => getEntryName(id) === name, count);
+  if (ok) {
+    renderHotbar();
+    saveLocalMeta();
   }
-  renderHotbar();
-  saveLocalMeta();
-  return true;
+  return ok;
 }
 function saveLocalMeta() {
   if (state.mode !== 'singleplayer') return;
   worldSave.setMeta({
     gamemode: state.spGamemode,
     pos: { x: player.pos.x, y: player.pos.y, z: player.pos.z },
+    spawnPos: state.spawnPos,
     timeOfDay: state.timeOfDay,
     health: state.health,
     food: state.food,
-    hotbar: state.hotbar,
+    xpLevel: state.xpLevel,
+    xpProgress: state.xpProgress,
+    inv: playerInv.serialize(),
   });
 }
 
@@ -486,6 +532,23 @@ function updateHandModel() {
   handMesh.material = handMatCache.get(cacheKey);
 }
 
+function appendDurBar(el, item) {
+  if (!item || !isItemId(item.id)) return;
+  const def = getItemDef(item.id);
+  if (!def?.maxDur) return;
+  const dur = item.dur ?? def.maxDur;
+  if (dur >= def.maxDur) return;
+  const pct = Math.max(0.02, Math.min(1, dur / def.maxDur));
+  const bar = document.createElement('div');
+  bar.className = 'dur-bar';
+  const fill = document.createElement('div');
+  fill.className = 'dur-fill';
+  fill.style.width = `${Math.round(pct * 100)}%`;
+  fill.style.background = pct > 0.55 ? '#55e04f' : pct > 0.25 ? '#f5b832' : '#f04438';
+  bar.appendChild(fill);
+  el.appendChild(bar);
+}
+
 // UI Renderers
 function renderHotbar() {
   const bar = $('hotbar');
@@ -507,6 +570,7 @@ function renderHotbar() {
         c.textContent = String(item.count);
         div.appendChild(c);
       }
+      appendDurBar(div, item);
     }
     div.addEventListener('click', () => {
       selectHotbarSlot(i);
@@ -541,13 +605,27 @@ function renderVitals() {
     (state.mode === 'multiplayer' && state.mpGamemode !== 'creative' && state.mpGamemode !== 'spectator');
   $('vitals-row').classList.toggle('hidden', !showVitals);
   $('xp-bar').classList.toggle('hidden', !showVitals);
-  if (!showVitals) return;
+  const armorEl = $('armor-bar');
+  if (!showVitals) {
+    armorEl?.classList.add('hidden');
+    return;
+  }
 
   const heartsFull = Math.ceil(Math.max(0, Math.min(20, state.health)) / 2);
   const foodFull = Math.ceil(Math.max(0, Math.min(20, state.food)) / 2);
   $('hearts-bar').textContent = '❤'.repeat(heartsFull) + '♡'.repeat(10 - heartsFull);
   $('food-bar').textContent = '🍖'.repeat(foodFull) + '·'.repeat(10 - foodFull);
   $('xp-fill').style.width = `${Math.round(Math.max(0, Math.min(1, state.xpProgress)) * 100)}%`;
+  const xpLvl = $('xp-level');
+  if (xpLvl) xpLvl.textContent = state.xpLevel > 0 ? String(state.xpLevel) : '';
+  if (armorEl) {
+    const pts = playerInv.getArmorPoints();
+    armorEl.classList.toggle('hidden', pts <= 0);
+    if (pts > 0) {
+      const shields = Math.ceil(pts / 2);
+      armorEl.textContent = '🛡'.repeat(shields) + ` ${pts}/20`;
+    }
+  }
 }
 
 function addChatLine(text, kind = 'normal') {
@@ -560,54 +638,272 @@ function addChatLine(text, kind = 'normal') {
   box.scrollTop = box.scrollHeight;
 }
 
-let activeInvTab = 'blocks'; // 'blocks' | 'craft'
-let activeCraftTier = 2; // 2 = 2x2 inventory, 3 = 3x3 crafting table
+// ==== CraftWeb v3.0 Inventory, Crafting Grid (2x2/3x3), Recipe Book, Creative Tabs & Chest Engine ====
+const CREATIVE_CATS = [
+  { id: 'all', label: 'Tất cả' },
+  { id: 'building', label: 'Khối xây' },
+  { id: 'wood', label: 'Gỗ & Lá' },
+  { id: 'ores', label: 'Đá & Quặng' },
+  { id: 'tools', label: 'Công cụ' },
+  { id: 'armor', label: 'Giáp' },
+  { id: 'food', label: 'Thức ăn' },
+  { id: 'items', label: 'Vật phẩm' },
+  { id: 'colors', label: 'Màu sắc' },
+];
+const ARMOR_PLACEHOLDERS = ['Mũ', 'Áo', 'Quần', 'Ủng'];
+const CRAFT_2X2_INDICES = [0, 1, 3, 4];
 
-function setInventoryTab(tab, tier = 2) {
-  activeInvTab = tab;
-  if (tab === 'craft') activeCraftTier = tier;
-  const isCraft = tab === 'craft';
-  $('tab-inv-blocks')?.classList.toggle('primary', !isCraft);
-  $('tab-inv-craft')?.classList.toggle('primary', isCraft);
-  $('inv-search-row')?.classList.toggle('hidden', isCraft);
-  $('inv-grid')?.classList.toggle('hidden', isCraft);
-  $('craft-panel')?.classList.toggle('hidden', !isCraft);
-  if (isCraft) {
-    renderCrafting(activeCraftTier);
-  } else {
-    renderInventory($('inv-search')?.value || '');
+function renderCursorItem() {
+  const el = $('cursor-item');
+  const hint = $('inv-cursor-hint');
+  if (!el) return;
+  const c = state.cursorItem;
+  if (!c || !c.id) {
+    el.classList.add('hidden');
+    el.innerHTML = '';
+    if (hint) hint.textContent = '';
+    return;
   }
+  el.classList.remove('hidden');
+  el.innerHTML = `<img src="${getEntryIcon(c.id)}" alt="" />${c.count > 1 ? `<span class="slot-count">${c.count}</span>` : ''}`;
+  if (hint) hint.textContent = `Đang cầm: ${getEntryLabel(c.id)} ×${c.count}`;
 }
 
-function renderCrafting(tier = 2) {
-  const listEl = $('craft-list');
-  const tierEl = $('craft-tier-label');
-  if (!listEl) return;
-  if (tierEl) {
-    tierEl.textContent = tier >= 3
-      ? 'Bàn chế tạo 3×3 — Chạm công thức màu xanh để chế tạo ngay!'
-      : 'Chế tạo nhanh 2×2 — Chuột phải Bàn chế tạo để mở đầy đủ công thức 3×3 (cuốc, kiếm, lò nung...).';
+window.addEventListener('pointermove', (e) => {
+  const el = $('cursor-item');
+  if (el && !el.classList.contains('hidden')) {
+    el.style.left = `${e.clientX}px`;
+    el.style.top = `${e.clientY}px`;
   }
+});
+
+function returnCursorAndCraftToInv() {
+  if (state.cursorItem && state.cursorItem.id > 0) {
+    playerInv.addItem(state.cursorItem.id, state.cursorItem.count, state.cursorItem.dur);
+    state.cursorItem = null;
+  }
+  for (let i = 0; i < 9; i++) {
+    const s = playerInv.craftGrid[i];
+    if (s && s.id > 0) {
+      playerInv.addItem(s.id, s.count, s.dur);
+      playerInv.craftGrid[i] = null;
+    }
+  }
+  renderCursorItem();
+  renderHotbar();
+  saveLocalMeta();
+}
+
+function getCurrentCraftRecipe() {
+  const indices = state.activeCraftTier >= 3 ? [0, 1, 2, 3, 4, 5, 6, 7, 8] : CRAFT_2X2_INDICES;
+  // Also ensure nothing sits outside active 2x2 slots
+  const names = indices.map((i) => {
+    const s = playerInv.craftGrid[i];
+    return s && s.id > 0 ? getEntryName(s.id) : null;
+  });
+  return matchGridRecipe(names, state.activeCraftTier);
+}
+
+function rerenderActiveModal() {
+  renderHotbar();
+  renderVitals();
+  renderCursorItem();
+  if (!$('screen-inventory').classList.contains('hidden')) renderSurvivalInventory();
+  if (!$('screen-creative').classList.contains('hidden')) renderCreativeHotbar();
+  if (!$('screen-chest').classList.contains('hidden')) renderChestModal();
+  saveLocalMeta();
+}
+
+function canPlaceInArmorSlot(item, armorIdx) {
+  if (!item || !isItemId(item.id)) return false;
+  const def = getItemDef(item.id);
+  return def?.kind === 'armor' && def.slot === armorIdx;
+}
+
+function handleSlotInteraction(container, idx, isRightClick = false) {
+  const ref = playerInv.getListAndIdx(container, idx, state.activeChestKey);
+  if (!ref) return;
+  const target = ref.list[ref.idx];
+  const cursor = state.cursorItem;
+
+  // Empty cursor -> pick up full stack (left) or half stack (right)
+  if (!cursor || !cursor.id) {
+    if (!target || !target.id) return;
+    if (isRightClick && target.count > 1) {
+      const half = Math.ceil(target.count / 2);
+      state.cursorItem = { ...target, count: half };
+      target.count -= half;
+      if (target.count <= 0) ref.list[ref.idx] = null;
+    } else {
+      state.cursorItem = { ...target };
+      ref.list[ref.idx] = null;
+    }
+    sound.playClick();
+    rerenderActiveModal();
+    return;
+  }
+
+  // Validate armor slot
+  if (container === 'armor' && !canPlaceInArmorSlot(cursor, idx)) {
+    showToast(`Ô này chỉ nhận ${ARMOR_PLACEHOLDERS[idx]}!`);
+    return;
+  }
+
+  const maxStack = playerInv.getSlotMaxStack(cursor.id);
+
+  // Target empty -> place all (left) or place 1 (right)
+  if (!target || !target.id) {
+    if (isRightClick && cursor.count > 1) {
+      ref.list[ref.idx] = { ...cursor, count: 1 };
+      cursor.count -= 1;
+    } else {
+      ref.list[ref.idx] = { ...cursor };
+      state.cursorItem = null;
+    }
+    sound.playClick();
+    rerenderActiveModal();
+    return;
+  }
+
+  // Same stackable item -> merge
+  const canMerge =
+    target.id === cursor.id &&
+    target.dur === undefined &&
+    cursor.dur === undefined &&
+    target.count < maxStack;
+  if (canMerge) {
+    const move = isRightClick ? 1 : Math.min(maxStack - target.count, cursor.count);
+    target.count += move;
+    cursor.count -= move;
+    if (cursor.count <= 0) state.cursorItem = null;
+    sound.playClick();
+    rerenderActiveModal();
+    return;
+  }
+
+  // Different item -> swap (validate armor if swapping into armor slot)
+  ref.list[ref.idx] = { ...cursor };
+  state.cursorItem = { ...target };
+  sound.playClick();
+  rerenderActiveModal();
+}
+
+function makeSlotEl(item, container, idx, opts = {}) {
+  const div = document.createElement('div');
+  div.className = `inv-slot${opts.active ? ' active-hotbar' : ''}`;
+  if (item && item.id > 0) {
+    div.title = `${getEntryLabel(item.id)}${item.dur !== undefined && isItemId(item.id) ? ` (${item.dur}/${getItemDef(item.id)?.maxDur})` : ''}`;
+    const img = document.createElement('img');
+    img.src = getEntryIcon(item.id);
+    img.alt = getEntryLabel(item.id);
+    div.appendChild(img);
+    if (item.count > 1) {
+      const c = document.createElement('span');
+      c.className = 'slot-count';
+      c.textContent = String(item.count);
+      div.appendChild(c);
+    }
+    appendDurBar(div, item);
+  } else if (opts.placeholder) {
+    const ph = document.createElement('span');
+    ph.className = 'slot-placeholder';
+    ph.textContent = opts.placeholder;
+    div.appendChild(ph);
+  }
+  div.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (opts.onCustomClick) opts.onCustomClick(false);
+    else handleSlotInteraction(container, idx, false);
+  });
+  div.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if (opts.onCustomClick) opts.onCustomClick(true);
+    else handleSlotInteraction(container, idx, true);
+  });
+  return div;
+}
+
+function takeCraftResult(shiftHeld = false) {
+  const recipe = getCurrentCraftRecipe();
+  if (!recipe) return;
+  const outId = resolveAnyIdByName(recipe.out.name);
+  if (!outId) return;
+  const outDef = isItemId(outId) ? getItemDef(outId) : null;
+  const maxStack = outDef?.stack ?? 64;
+  const indices = state.activeCraftTier >= 3 ? [0, 1, 2, 3, 4, 5, 6, 7, 8] : CRAFT_2X2_INDICES;
+
+  const consumeOneSet = () => {
+    for (const idx of indices) {
+      const s = playerInv.craftGrid[idx];
+      if (s && s.id > 0) {
+        s.count -= 1;
+        if (s.count <= 0) playerInv.craftGrid[idx] = null;
+      }
+    }
+  };
+
+  if (shiftHeld) {
+    let crafted = 0;
+    while (getCurrentCraftRecipe()?.id === recipe.id && crafted < 64) {
+      const left = playerInv.addItem(outId, recipe.out.count);
+      consumeOneSet();
+      crafted += recipe.out.count;
+      if (left > 0) break;
+    }
+    sound.playCraft();
+    showToast(`Đã chế tạo ${getEntryLabel(outId)} ×${crafted}!`);
+    rerenderActiveModal();
+    return;
+  }
+
+  const c = state.cursorItem;
+  if (!c || !c.id) {
+    state.cursorItem = {
+      id: outId,
+      count: recipe.out.count,
+      ...(outDef?.maxDur ? { dur: outDef.maxDur } : {}),
+    };
+  } else if (c.id === outId && !outDef?.maxDur && c.count + recipe.out.count <= maxStack) {
+    c.count += recipe.out.count;
+  } else {
+    showToast('Tay đang cầm vật phẩm khác!');
+    return;
+  }
+  consumeOneSet();
+  sound.playCraft();
+  rerenderActiveModal();
+}
+
+function renderRecipeBook() {
+  const panel = $('recipe-book-panel');
+  const listEl = $('recipe-book-list');
+  const filterBtn = $('btn-rb-filter');
+  if (!panel || !listEl) return;
+  panel.classList.toggle('hidden', !state.recipeBookOpen);
+  if (filterBtn) filterBtn.textContent = `Đủ đồ: ${state.rbOnlyCraftable ? 'Bật' : 'Tắt'}`;
+  if (!state.recipeBookOpen) return;
+
   listEl.innerHTML = '';
-  const recipes = CRAFT_RECIPES.filter((r) => r.tier <= tier);
+  const recipes = CRAFT_RECIPES.filter((r) => r.tier <= state.activeCraftTier);
   for (const r of recipes) {
     const outId = resolveAnyIdByName(r.out.name);
     if (!outId) continue;
     const reqEntries = Object.entries(r.in);
     const canCraft = reqEntries.every(([n, c]) => countItemByName(n) >= c);
+    if (state.rbOnlyCraftable && !canCraft) continue;
+
     const reqText = reqEntries.map(([n, c]) => {
       const id = resolveAnyIdByName(n);
-      const have = countItemByName(n);
-      return `${c}× ${getEntryLabel(id)} (${have > 99 ? '∞' : have})`;
+      return `${c}× ${getEntryLabel(id)} (${countItemByName(n)})`;
     }).join(' • ');
 
     const row = document.createElement('div');
-    row.className = `craft-row ${canCraft ? 'ready' : 'disabled'}`;
+    row.className = `rb-item ${canCraft ? 'ready' : 'disabled'}`;
     row.innerHTML = `
       <img src="${getEntryIcon(outId)}" alt="${r.out.name}" />
-      <div class="craft-meta">
-        <span class="craft-name">${getEntryLabel(outId)} ×${r.out.count}</span>
-        <span class="craft-req">${reqText}</span>
+      <div class="rb-meta">
+        <span class="rb-name">${getEntryLabel(outId)} ×${r.out.count}</span>
+        <span class="rb-req">${reqText}</span>
       </div>
     `;
     row.addEventListener('click', () => {
@@ -616,12 +912,180 @@ function renderCrafting(tier = 2) {
         return;
       }
       for (const [n, c] of reqEntries) consumeItemByName(n, c);
-      addItemToInv(outId, r.out.count, getEntryLabel(outId));
+      addItemToInv(outId, r.out.count);
       sound.playCraft();
       showToast(`Đã chế tạo ${getEntryLabel(outId)} ×${r.out.count}!`);
-      renderCrafting(tier);
+      rerenderActiveModal();
     });
     listEl.appendChild(row);
+  }
+}
+
+function renderSurvivalInventory() {
+  const is3x3 = state.activeCraftTier >= 3;
+  $('inv-title').textContent = is3x3 ? 'Bàn chế tạo (3×3)' : 'Túi đồ & Chế tạo (2×2)';
+  $('craft-grid-label').textContent = is3x3 ? 'Lưới chế tạo 3×3' : 'Chế tạo nhanh 2×2';
+  $('inv-player-name').textContent = state.username;
+  drawAvatar(state.username, 'inv-avatar-preview');
+  $('inv-armor-def').textContent = `🛡 ${playerInv.getArmorPoints()}/20`;
+
+  // 4 Armor slots
+  const armorEl = $('inv-armor-grid');
+  armorEl.innerHTML = '';
+  for (let i = 0; i < 4; i++) {
+    armorEl.appendChild(makeSlotEl(playerInv.armor[i], 'armor', i, { placeholder: ARMOR_PLACEHOLDERS[i] }));
+  }
+
+  // Interactive 2x2 or 3x3 Crafting Grid
+  const craftEl = $('inv-craft-grid');
+  craftEl.className = `craft-grid-ui ${is3x3 ? 'grid-3' : 'grid-2'}`;
+  craftEl.innerHTML = '';
+  const indices = is3x3 ? [0, 1, 2, 3, 4, 5, 6, 7, 8] : CRAFT_2X2_INDICES;
+  for (const idx of indices) {
+    craftEl.appendChild(makeSlotEl(playerInv.craftGrid[idx], 'craft', idx));
+  }
+
+  // Crafting Result slot
+  const resEl = $('inv-craft-result');
+  resEl.innerHTML = '';
+  const recipe = getCurrentCraftRecipe();
+  if (recipe) {
+    const outId = resolveAnyIdByName(recipe.out.name);
+    if (outId) {
+      resEl.title = `Nhấn để nhận ${getEntryLabel(outId)} ×${recipe.out.count} (Shift+Click: chế tối đa)`;
+      const img = document.createElement('img');
+      img.src = getEntryIcon(outId);
+      img.alt = recipe.out.name;
+      resEl.appendChild(img);
+      if (recipe.out.count > 1) {
+        const c = document.createElement('span');
+        c.className = 'slot-count';
+        c.textContent = String(recipe.out.count);
+        resEl.appendChild(c);
+      }
+    }
+  }
+  resEl.onclick = (e) => {
+    e.preventDefault();
+    takeCraftResult(e.shiftKey);
+  };
+
+  // 27-slot Backpack
+  const bpEl = $('inv-backpack-grid');
+  bpEl.innerHTML = '';
+  for (let i = 0; i < 27; i++) {
+    bpEl.appendChild(makeSlotEl(playerInv.backpack[i], 'backpack', i));
+  }
+
+  // 9-slot Hotbar
+  const hbEl = $('inv-hotbar-grid');
+  hbEl.innerHTML = '';
+  for (let i = 0; i < 9; i++) {
+    hbEl.appendChild(makeSlotEl(playerInv.hotbar[i], 'hotbar', i, { active: i === state.heldSlot }));
+  }
+
+  renderRecipeBook();
+}
+
+function renderCreativeHotbar() {
+  const hbEl = $('creative-hotbar-grid');
+  if (!hbEl) return;
+  hbEl.innerHTML = '';
+  for (let i = 0; i < 9; i++) {
+    hbEl.appendChild(makeSlotEl(playerInv.hotbar[i], 'hotbar', i, {
+      active: i === state.heldSlot,
+      onCustomClick: () => {
+        state.heldSlot = i;
+        renderCreativeHotbar();
+        renderHotbar();
+        sound.playClick();
+      },
+    }));
+  }
+}
+
+function renderCreativeInventory(query = '') {
+  const tabsEl = $('creative-tabs');
+  if (tabsEl) {
+    tabsEl.innerHTML = '';
+    for (const cat of CREATIVE_CATS) {
+      const btn = document.createElement('button');
+      btn.className = `cat-tab${state.activeCreativeCat === cat.id ? ' active' : ''}`;
+      btn.textContent = cat.label;
+      btn.addEventListener('click', () => {
+        state.activeCreativeCat = cat.id;
+        renderCreativeInventory($('inv-search')?.value || '');
+      });
+      tabsEl.appendChild(btn);
+    }
+  }
+
+  const grid = $('inv-grid');
+  const title = $('creative-title');
+  const countEl = $('creative-count');
+  const allEntries = [
+    ...ITEM_DEFS.map((it) => ({ id: it.id, name: it.name, label: it.label, cat: it.cat || 'items', count: it.stack ?? 64 })),
+    ...PLACEABLE_BLOCKS.map((b) => ({ id: b.id, name: b.name, label: b.label, cat: getBlockCategory(b.name), count: 64 })),
+  ];
+  if (title) title.textContent = `Kho Sáng tạo (MC ${MC_CATALOG_VERSION})`;
+
+  const q = String(query || '').trim().toLowerCase();
+  const filtered = allEntries.filter((e) => {
+    if (state.activeCreativeCat !== 'all' && e.cat !== state.activeCreativeCat) return false;
+    if (q && !e.name.includes(q) && !e.label.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const shown = filtered.slice(0, 180);
+
+  if (countEl) {
+    countEl.textContent = filtered.length > shown.length
+      ? `${shown.length}/${filtered.length} mục`
+      : `${filtered.length} mục`;
+  }
+
+  grid.innerHTML = '';
+  for (const b of shown) {
+    const el = document.createElement('div');
+    el.className = 'inv-item';
+    el.title = `${b.label} (${b.name})`;
+    el.innerHTML = `<img src="${getEntryIcon(b.id)}" alt="${b.label}" loading="lazy" /><span>${b.label}</span>`;
+    el.addEventListener('click', () => {
+      const def = isItemId(b.id) ? getItemDef(b.id) : null;
+      playerInv.hotbar[state.heldSlot] = {
+        id: b.id,
+        count: def?.stack ?? 64,
+        ...(def?.maxDur ? { dur: def.maxDur } : {}),
+      };
+      renderCreativeHotbar();
+      renderHotbar();
+      sound.playClick();
+      showToast(`Đã đặt ${b.label} vào ô ${state.heldSlot + 1}`);
+      saveLocalMeta();
+    });
+    grid.appendChild(el);
+  }
+  renderCreativeHotbar();
+}
+
+function renderChestModal() {
+  if (!state.activeChestKey) return;
+  const labelEl = $('chest-coord-label');
+  if (labelEl) labelEl.textContent = `(${state.activeChestKey})`;
+  const chestArr = playerInv.getChest(state.activeChestKey);
+  const chestEl = $('chest-slots-grid');
+  chestEl.innerHTML = '';
+  for (let i = 0; i < 27; i++) {
+    chestEl.appendChild(makeSlotEl(chestArr[i], 'chest', i));
+  }
+  const bpEl = $('chest-backpack-grid');
+  bpEl.innerHTML = '';
+  for (let i = 0; i < 27; i++) {
+    bpEl.appendChild(makeSlotEl(playerInv.backpack[i], 'backpack', i));
+  }
+  const hbEl = $('chest-hotbar-grid');
+  hbEl.innerHTML = '';
+  for (let i = 0; i < 9; i++) {
+    hbEl.appendChild(makeSlotEl(playerInv.hotbar[i], 'hotbar', i, { active: i === state.heldSlot }));
   }
 }
 
@@ -651,52 +1115,13 @@ function renderFurnace() {
       }
       consumeItemByName(r.in, 1);
       consumeItemByName(availFuel, 1);
-      addItemToInv(outId, 1, getEntryLabel(outId));
+      addItemToInv(outId, 1);
+      addXp(0.14);
       sound.playCraft();
       showToast(`Đã nung ra ${getEntryLabel(outId)}!`);
       renderFurnace();
     });
     listEl.appendChild(row);
-  }
-}
-
-function renderInventory(query = '') {
-  const grid = $('inv-grid');
-  const title = $('inv-title');
-  const countEl = $('inv-count');
-
-  const allEntries = [
-    ...ITEM_DEFS.map((it) => ({ id: it.id, name: it.name, label: it.label, count: 1 })),
-    ...PLACEABLE_BLOCKS.map((b) => ({ id: b.id, name: b.name, label: b.label, count: 64 })),
-  ];
-  if (title) title.textContent = `Kho đồ (MC ${MC_CATALOG_VERSION} — ${allEntries.length} mục)`;
-
-  const q = String(query || '').trim().toLowerCase();
-  const filtered = q
-    ? allEntries.filter((b) => b.name.includes(q) || b.label.toLowerCase().includes(q))
-    : allEntries;
-  const shown = filtered.slice(0, 140);
-
-  if (countEl) {
-    countEl.textContent = filtered.length > shown.length
-      ? `${shown.length}/${filtered.length}`
-      : `${filtered.length} mục`;
-  }
-
-  grid.innerHTML = '';
-  for (const b of shown) {
-    const el = document.createElement('div');
-    el.className = 'inv-item';
-    el.title = `${b.label} (${b.name})`;
-    el.innerHTML = `<img src="${getEntryIcon(b.id)}" alt="${b.label}" loading="lazy" /><span>${b.label}</span>`;
-    el.addEventListener('click', () => {
-      const stack = isItemId(b.id) ? (getItemDef(b.id)?.stack ?? 64) : 64;
-      state.hotbar[state.heldSlot] = { id: b.id, count: stack, displayName: b.label };
-      renderHotbar();
-      sound.playClick();
-      toggleInventory(false);
-    });
-    grid.appendChild(el);
   }
 }
 
@@ -729,10 +1154,20 @@ function updateModeBadge() {
 }
 
 function showScreen(name) {
-  ['screen-title', 'screen-multiplayer', 'screen-connecting', 'screen-pause', 'screen-inventory', 'screen-death'].forEach((id) => {
-    $(id).classList.add('hidden');
+  [
+    'screen-title',
+    'screen-multiplayer',
+    'screen-connecting',
+    'screen-pause',
+    'screen-inventory',
+    'screen-creative',
+    'screen-chest',
+    'screen-furnace',
+    'screen-death',
+  ].forEach((id) => {
+    $(id)?.classList.add('hidden');
   });
-  if (name) $(name).classList.remove('hidden');
+  if (name) $(name)?.classList.remove('hidden');
 }
 
 function setAudioEnabled(on) {
@@ -743,16 +1178,22 @@ function setAudioEnabled(on) {
 }
 
 function giveStarterSurvivalKit() {
-  state.hotbar = [
-    { id: getItemIdByName('wooden_pickaxe'), count: 1, displayName: 'Cuốc gỗ' },
-    { id: getItemIdByName('wooden_sword'), count: 1, displayName: 'Kiếm gỗ' },
-    { id: 9, count: 16, displayName: 'Ván gỗ sồi' },
-    { id: 55, count: 8, displayName: 'Đuốc' },
-    { id: getItemIdByName('apple'), count: 4, displayName: 'Táo đỏ' },
-    { id: 0, count: 0 },
-    { id: 0, count: 0 },
-    { id: 0, count: 0 },
-    { id: 0, count: 0 },
+  playerInv.clearAll();
+  const tool = (n) => {
+    const id = getItemIdByName(n);
+    const def = getItemDef(id);
+    return { id, count: 1, dur: def?.maxDur };
+  };
+  playerInv.hotbar = [
+    tool('wooden_pickaxe'),
+    tool('wooden_axe'),
+    tool('wooden_sword'),
+    tool('wooden_hoe'),
+    { id: 9, count: 16 }, // oak_planks
+    { id: 55, count: 8 }, // torch
+    { id: getItemIdByName('apple'), count: 4 },
+    { id: getItemIdByName('wheat_seeds'), count: 6 },
+    null,
   ];
 }
 
@@ -768,6 +1209,8 @@ function startSingleplayer() {
   state.chatOpen = false;
   state.inventoryOpen = false;
   state.heldSlot = 0;
+  state.cursorItem = null;
+  cropTimers.clear();
 
   const saved = worldSave.load();
   const hasSavedDeltas = Boolean(saved && (saved.deltas?.length > 0 || saved.meta));
@@ -775,14 +1218,30 @@ function startSingleplayer() {
     state.health = saved.meta.health ?? 20;
     state.food = saved.meta.food ?? 20;
     state.timeOfDay = saved.meta.timeOfDay ?? 6000;
-    state.hotbar = Array.isArray(saved.meta.hotbar) && saved.meta.hotbar.length === 9
-      ? saved.meta.hotbar
-      : DEFAULT_HOTBAR.map((id) => ({ id, count: 64 }));
+    state.xpLevel = saved.meta.xpLevel ?? 0;
+    state.xpProgress = saved.meta.xpProgress ?? 0;
+    state.spawnPos = saved.meta.spawnPos || null;
+    if (saved.meta.inv) {
+      playerInv.deserialize(saved.meta.inv);
+    } else if (Array.isArray(saved.meta.hotbar) && saved.meta.hotbar.length === 9) {
+      playerInv.clearAll();
+      state.hotbar = saved.meta.hotbar;
+    } else {
+      playerInv.clearAll();
+      playerInv.hotbar = DEFAULT_HOTBAR.map((id) => ({ id, count: 64 }));
+    }
   } else {
     state.health = 20;
     state.food = 20;
-    if (state.spGamemode === 'survival') giveStarterSurvivalKit();
-    else state.hotbar = DEFAULT_HOTBAR.map((id) => ({ id, count: 64 }));
+    state.xpLevel = 0;
+    state.xpProgress = 0;
+    state.spawnPos = null;
+    if (state.spGamemode === 'survival') {
+      giveStarterSurvivalKit();
+    } else {
+      playerInv.clearAll();
+      playerInv.hotbar = DEFAULT_HOTBAR.map((id) => ({ id, count: 64 }));
+    }
   }
 
   player.canFly = state.spGamemode === 'creative';
@@ -802,7 +1261,7 @@ function startSingleplayer() {
   addChatLine(
     hasSavedDeltas
       ? `Đã tải lại thế giới đã lưu (${worldSave.deltas.size} thay đổi, seed ${worldSave.seed}).`
-      : `Thế giới mới đã sẵn sàng (seed ${worldSave.seed})! Nhấn E để mở kho/chế tạo, chuột phải Bàn chế tạo (3×3) hoặc Lò nung.`,
+      : `Thế giới mới đã sẵn sàng (seed ${worldSave.seed})! Nhấn E mở kho đồ/chế tạo, chuột phải Bàn chế tạo (3×3), Rương đồ, Lò nung hoặc Giường.`,
     'system'
   );
   updateModeBadge();
@@ -1344,7 +1803,8 @@ function requestLock() {
   if (state.paused || state.chatOpen || state.inventoryOpen || state.dead || state.mode === 'menu') return;
   try {
     canvas.focus();
-    canvas.requestPointerLock?.();
+    const res = canvas.requestPointerLock?.();
+    if (res && typeof res.catch === 'function') res.catch(() => {});
   } catch {
     // Fallback drag-look stays active automatically
   }
@@ -1433,24 +1893,71 @@ function submitChat(raw) {
   }
 }
 
-function toggleInventory(open, initialTab = 'blocks', craftTier = 2) {
+function toggleInventory(open, mode = 'auto', craftTier = 2) {
   if (state.mode === 'menu' || state.dead) return;
-  state.inventoryOpen = open;
-  if (open) {
-    exitLock();
-    const search = $('inv-search');
-    if (search) search.value = '';
-    setInventoryTab(initialTab, craftTier);
-    showScreen('screen-inventory');
-    if (initialTab === 'blocks' && search && !isTouchDevice) setTimeout(() => search.focus(), 40);
-  } else {
+  if (!open) {
+    returnCursorAndCraftToInv();
+    state.inventoryOpen = false;
+    state.activeChestKey = null;
     showScreen(null);
     requestLock();
+    return;
+  }
+
+  exitLock();
+  state.inventoryOpen = true;
+  if (mode === 'chest') {
+    showScreen('screen-chest');
+    renderChestModal();
+    return;
+  }
+
+  const isCreative = mode === 'creative' || (mode === 'auto' && state.mode === 'singleplayer' && state.spGamemode === 'creative');
+  if (isCreative) {
+    const search = $('inv-search');
+    if (search) search.value = '';
+    renderCreativeInventory('');
+    showScreen('screen-creative');
+    if (search && !isTouchDevice) setTimeout(() => search.focus(), 40);
+  } else {
+    state.activeCraftTier = craftTier;
+    renderSurvivalInventory();
+    showScreen('screen-inventory');
   }
 }
 
-$('tab-inv-blocks')?.addEventListener('click', () => setInventoryTab('blocks', 2));
-$('tab-inv-craft')?.addEventListener('click', () => setInventoryTab('craft', activeCraftTier));
+$('btn-recipe-book')?.addEventListener('click', () => {
+  state.recipeBookOpen = !state.recipeBookOpen;
+  $('btn-recipe-book')?.classList.toggle('primary', state.recipeBookOpen);
+  renderRecipeBook();
+  sound.playClick();
+});
+$('btn-rb-filter')?.addEventListener('click', () => {
+  state.rbOnlyCraftable = !state.rbOnlyCraftable;
+  renderRecipeBook();
+  sound.playClick();
+});
+$('btn-craft-clear')?.addEventListener('click', () => {
+  returnCursorAndCraftToInv();
+  renderSurvivalInventory();
+  sound.playClick();
+});
+$('btn-creative-close')?.addEventListener('click', () => toggleInventory(false));
+$('btn-creative-trash')?.addEventListener('click', () => {
+  playerInv.hotbar[state.heldSlot] = null;
+  renderCreativeHotbar();
+  renderHotbar();
+  sound.playClick();
+  saveLocalMeta();
+});
+$('btn-creative-clear')?.addEventListener('click', () => {
+  playerInv.hotbar.fill(null);
+  renderCreativeHotbar();
+  renderHotbar();
+  sound.playClick();
+  saveLocalMeta();
+});
+$('btn-chest-close')?.addEventListener('click', () => toggleInventory(false));
 $('btn-furnace-close')?.addEventListener('click', () => {
   state.inventoryOpen = false;
   showScreen(null);
@@ -1464,7 +1971,7 @@ $('btn-new-world')?.addEventListener('click', () => {
 });
 
 $('inv-search')?.addEventListener('input', (e) => {
-  renderInventory(e.target.value);
+  renderCreativeInventory(e.target.value);
 });
 
 // Local Browser Resource Pack (.zip) Loader
@@ -1511,7 +2018,20 @@ function togglePause(open) {
   }
 }
 
-// Block breaking / placing
+// Block breaking / placing & tool wear helper
+function wearHeldTool(amount = 1) {
+  if (state.mode !== 'singleplayer' || state.spGamemode !== 'survival') return;
+  const prevSlot = state.hotbar[state.heldSlot];
+  const prevLabel = prevSlot ? getEntryLabel(prevSlot.id) : '';
+  const broke = playerInv.damageHeldTool(state.heldSlot, amount);
+  if (broke) {
+    sound.playHurt();
+    showToast(`${prevLabel} đã bị gãy!`);
+  }
+  renderHotbar();
+  saveLocalMeta();
+}
+
 function breakTargetBlock() {
   const hit = state.currentTarget;
   if (!hit) return;
@@ -1527,16 +2047,30 @@ function breakTargetBlock() {
   }
 
   if (state.spGamemode === 'survival' && def.hardness < 0) return; // bedrock unbreakable
+  const coordKey = `${hit.x},${hit.y},${hit.z}`;
+  cropTimers.delete(coordKey);
+
   world.setBlock(hit.x, hit.y, hit.z, 0);
   worldSave.recordBlock(hit.x, hit.y, hit.z, 0);
   particles.burst(hit.x, hit.y, hit.z, hit.id, 12);
   sound.playBreak(def.sound || 'stone');
 
   if (state.spGamemode === 'survival') {
-    const drops = getBlockDrops(def.name);
-    for (const d of drops) {
-      localMobs.spawnDrop(hit.x, hit.y, hit.z, d.name, d.count);
+    if (def.name === 'wheat') {
+      localMobs.spawnDrop(hit.x, hit.y, hit.z, 'wheat', 1);
+      localMobs.spawnDrop(hit.x, hit.y, hit.z, 'wheat_seeds', 1 + (Math.random() < 0.6 ? 1 : 0));
+    } else {
+      const drops = getBlockDrops(def.name);
+      for (const d of drops) {
+        localMobs.spawnDrop(hit.x, hit.y, hit.z, d.name, d.count);
+      }
     }
+    if (def.name === 'coal_ore') addXp(0.18);
+    else if (def.name === 'iron_ore') addXp(0.22);
+    else if (def.name === 'gold_ore') addXp(0.28);
+    else if (def.name === 'diamond_ore' || def.name === 'emerald_ore') addXp(0.55);
+
+    wearHeldTool(1);
     state.food = Math.max(0, state.food - 0.08);
     renderVitals();
   }
@@ -1545,24 +2079,45 @@ function breakTargetBlock() {
 function placeTargetBlock() {
   player.triggerSwing();
   const slot = state.hotbar[state.heldSlot];
+  const heldDef = slot && isItemId(slot.id) ? getItemDef(slot.id) : null;
 
   // Right-click with food to eat (Survival!)
-  if (state.mode === 'singleplayer' && slot && isItemId(slot.id)) {
-    const itemDef = getItemDef(slot.id);
-    if (itemDef?.kind === 'food' && (state.spGamemode === 'creative' || state.food < 20)) {
-      sound.playEat();
-      state.food = Math.min(20, state.food + (itemDef.food || 4));
-      state.health = Math.min(20, state.health + 1);
-      if (state.spGamemode === 'survival') {
-        slot.count -= 1;
-        if (slot.count <= 0) state.hotbar[state.heldSlot] = { id: 0, count: 0 };
-        renderHotbar();
-      }
-      renderVitals();
-      showToast(`Đã ăn ${itemDef.label} (+${itemDef.food} đói)`);
-      saveLocalMeta();
+  if (state.mode === 'singleplayer' && heldDef?.kind === 'food' && (state.spGamemode === 'creative' || state.food < 20 || (heldDef.heal && state.health < 20))) {
+    sound.playEat();
+    state.food = Math.min(20, state.food + (heldDef.food || 4));
+    state.health = Math.min(20, state.health + (heldDef.heal || 1));
+    if (state.spGamemode === 'survival') {
+      slot.count -= 1;
+      if (slot.count <= 0) state.hotbar[state.heldSlot] = null;
+      renderHotbar();
+    }
+    renderVitals();
+    showToast(`Đã ăn ${heldDef.label} (+${heldDef.food} đói)`);
+    saveLocalMeta();
+    return;
+  }
+
+  // Right-click sheep with shears -> drop wool!
+  if (state.mode === 'singleplayer' && heldDef?.name === 'shears') {
+    if (localMobs.raycastShearSheep(player.getEyePosition(), player.getLookDirection(), 4.2)) {
+      sound.playHit();
+      showToast('Đã cắt lông cừu!');
+      wearHeldTool(1);
       return;
     }
+  }
+
+  // Right-click with armor in hand -> quick-equip!
+  if (state.mode === 'singleplayer' && heldDef?.kind === 'armor') {
+    const prevArmor = playerInv.armor[heldDef.slot];
+    playerInv.armor[heldDef.slot] = { ...slot };
+    state.hotbar[state.heldSlot] = prevArmor || null;
+    sound.playClick();
+    showToast(`Đã mặc ${heldDef.label}`);
+    renderHotbar();
+    renderVitals();
+    saveLocalMeta();
+    return;
   }
 
   const hit = state.currentTarget;
@@ -1586,11 +2141,12 @@ function placeTargetBlock() {
     return;
   }
 
-  // Interactive utility blocks in Singleplayer (when not sneaking)
   const hitDef = getBlockDef(hit.id);
+
+  // Interactive utility blocks in Singleplayer (when not sneaking)
   if (!player.keys.sneak && state.mode === 'singleplayer') {
     if (hitDef.name === 'crafting_table') {
-      toggleInventory(true, 'craft', 3);
+      toggleInventory(true, 'survival', 3);
       return;
     }
     if (hitDef.name === 'furnace') {
@@ -1601,9 +2157,104 @@ function placeTargetBlock() {
       return;
     }
     if (hitDef.name === 'chest') {
-      toggleInventory(true, 'blocks', 2);
+      state.activeChestKey = `${hit.x},${hit.y},${hit.z}`;
+      toggleInventory(true, 'chest');
       return;
     }
+    if (hitDef.name.endsWith('_bed')) {
+      state.spawnPos = { x: hit.x + 0.5, y: hit.y + 1.2, z: hit.z + 0.5 };
+      const t = ((state.timeOfDay % 24000) + 24000) % 24000;
+      if (t > 12500 && t < 23500) {
+        state.timeOfDay = 1000;
+        state.health = Math.min(20, state.health + 4);
+        renderVitals();
+        showToast('Đã ngủ qua đêm & đặt điểm hồi sinh!');
+      } else {
+        showToast('Đã đặt điểm hồi sinh tại giường (chỉ ngủ được ban đêm).');
+      }
+      saveLocalMeta();
+      return;
+    }
+  }
+
+  // Tool & Utility Item Interactions
+  if (heldDef) {
+    // Hoe: dirt / grass_block -> farmland
+    if (heldDef.tool === 'hoe' && (hitDef.name === 'dirt' || hitDef.name === 'grass_block')) {
+      const farmId = BLOCK_BY_NAME.get('farmland')?.id;
+      if (farmId) {
+        world.setBlock(hit.x, hit.y, hit.z, farmId);
+        worldSave.recordBlock(hit.x, hit.y, hit.z, farmId);
+        sound.playPlace('grass');
+        wearHeldTool(1);
+        return;
+      }
+    }
+    // Seeds: farmland -> plant wheat
+    if (heldDef.name === 'wheat_seeds' && hitDef.name === 'farmland') {
+      const wheatId = BLOCK_BY_NAME.get('wheat')?.id;
+      if (wheatId && world.getBlock(hit.x, hit.y + 1, hit.z) === 0) {
+        world.setBlock(hit.x, hit.y + 1, hit.z, wheatId);
+        worldSave.recordBlock(hit.x, hit.y + 1, hit.z, wheatId);
+        cropTimers.set(`${hit.x},${hit.y + 1},${hit.z}`, 18 + Math.random() * 14);
+        sound.playPlace('grass');
+        if (state.spGamemode === 'survival') {
+          slot.count -= 1;
+          if (slot.count <= 0) state.hotbar[state.heldSlot] = null;
+          renderHotbar();
+          saveLocalMeta();
+        }
+        return;
+      }
+    }
+    // Flint & Steel on TNT -> boom!
+    if (heldDef.name === 'flint_and_steel' && hitDef.name === 'tnt') {
+      world.setBlock(hit.x, hit.y, hit.z, 0);
+      worldSave.recordBlock(hit.x, hit.y, hit.z, 0);
+      showToast('TNT phát nổ!');
+      wearHeldTool(1);
+      setTimeout(() => explodeAt(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, 2), 650);
+      return;
+    }
+    // Bucket <-> Water / Lava
+    if (heldDef.name === 'bucket' && (hitDef.name === 'water' || hitDef.name === 'lava')) {
+      const filledName = hitDef.name === 'water' ? 'water_bucket' : 'lava_bucket';
+      const filledId = getItemIdByName(filledName);
+      world.setBlock(hit.x, hit.y, hit.z, 0);
+      worldSave.recordBlock(hit.x, hit.y, hit.z, 0);
+      sound.playSplash();
+      if (state.spGamemode === 'survival') {
+        if (slot.count > 1) {
+          slot.count -= 1;
+          addItemToInv(filledId, 1);
+        } else {
+          state.hotbar[state.heldSlot] = { id: filledId, count: 1 };
+        }
+        renderHotbar();
+        saveLocalMeta();
+      }
+      showToast(`Đã múc ${getEntryLabel(filledId)}`);
+      return;
+    }
+    if (heldDef.name === 'water_bucket' || heldDef.name === 'lava_bucket') {
+      const fluidName = heldDef.name === 'water_bucket' ? 'water' : 'lava';
+      const fluidId = BLOCK_BY_NAME.get(fluidName)?.id;
+      const fx = hit.x + hit.normal[0];
+      const fy = hit.y + hit.normal[1];
+      const fz = hit.z + hit.normal[2];
+      if (fluidId && world.getBlock(fx, fy, fz) === 0) {
+        world.setBlock(fx, fy, fz, fluidId);
+        worldSave.recordBlock(fx, fy, fz, fluidId);
+        sound.playSplash();
+        if (state.spGamemode === 'survival') {
+          state.hotbar[state.heldSlot] = { id: getItemIdByName('bucket'), count: 1 };
+          renderHotbar();
+          saveLocalMeta();
+        }
+      }
+      return;
+    }
+    return;
   }
 
   if (!slot || slot.id === 0 || isItemId(slot.id)) return;
@@ -1619,7 +2270,7 @@ function placeTargetBlock() {
 
   if (state.spGamemode === 'survival') {
     slot.count -= 1;
-    if (slot.count <= 0) state.hotbar[state.heldSlot] = { id: 0, count: 0 };
+    if (slot.count <= 0) state.hotbar[state.heldSlot] = null;
     renderHotbar();
     saveLocalMeta();
   }
@@ -1741,8 +2392,8 @@ $('btn-pause-respawn').addEventListener('click', () => {
   if (state.mode === 'multiplayer') {
     bridgeSend({ type: 'chat', text: '/spawn' });
   } else {
-    const sy = getTerrainHeight(0, 0, 2026) + 2;
-    player.reset(0.5, sy, 0.5);
+    const sp = state.spawnPos || { x: 0.5, y: getTerrainHeight(0, 0, worldSave.seed) + 2, z: 0.5 };
+    player.reset(sp.x, sp.y, sp.z);
   }
   togglePause(false);
 });
@@ -1751,7 +2402,11 @@ $('btn-respawn-death').addEventListener('click', () => {
   if (state.mode === 'multiplayer') {
     bridgeSend({ type: 'respawn' });
   } else {
-    player.reset(0.5, getTerrainHeight(0, 0, 2026) + 2, 0.5);
+    const sp = state.spawnPos || { x: 0.5, y: getTerrainHeight(0, 0, worldSave.seed) + 2, z: 0.5 };
+    player.reset(sp.x, sp.y, sp.z);
+    state.health = 20;
+    state.food = 20;
+    renderVitals();
   }
   showScreen(null);
   requestLock();
@@ -1886,8 +2541,9 @@ window.addEventListener('keydown', (e) => {
         localMobs.spawnDrop(player.pos.x + dir.x * 1.1, player.pos.y + 1.0, player.pos.z + dir.z * 1.1, name, 1);
         if (state.spGamemode === 'survival') {
           slot.count -= 1;
-          if (slot.count <= 0) state.hotbar[state.heldSlot] = { id: 0, count: 0 };
+          if (slot.count <= 0) state.hotbar[state.heldSlot] = null;
           renderHotbar();
+          saveLocalMeta();
         }
       }
       break;
@@ -1932,10 +2588,14 @@ canvas.addEventListener('mousedown', (e) => {
         player.getLookDirection(),
         4.2,
         getAttackDamage(heldId),
-        (killed) => showToast(`Đã hạ gục ${killed.cfg.label}!`)
+        (killed) => {
+          showToast(`Đã hạ gục ${killed.cfg.label}!`);
+          addXp(killed.cfg.hostile ? 0.35 : 0.16);
+        }
       );
       if (hitMob) {
         player.triggerSwing();
+        wearHeldTool(1);
         return;
       }
     }
@@ -1949,9 +2609,9 @@ canvas.addEventListener('mousedown', (e) => {
   } else if (e.button === 1 && state.currentTarget) {
     // Pick block
     const id = state.currentTarget.id;
-    const found = state.hotbar.findIndex((s) => s.id === id);
+    const found = state.hotbar.findIndex((s) => s?.id === id);
     if (found >= 0) selectHotbarSlot(found);
-    else if (state.mode === 'singleplayer') {
+    else if (state.mode === 'singleplayer' && state.spGamemode === 'creative') {
       state.hotbar[state.heldSlot] = { id, count: 64 };
       renderHotbar();
     }
@@ -2380,33 +3040,27 @@ function animate(now) {
       (dmg, kx, kz) => applyPlayerDamage(dmg, kx, kz),
       (itemId, name, count) => {
         const resolved = isItemId(itemId) ? itemId : resolveAnyIdByName(name);
-        addItemToInv(resolved, count, getEntryLabel(resolved));
+        addItemToInv(resolved, count);
         showToast(`+ ${count}× ${getEntryLabel(resolved)}`);
       },
-      (ex, ey, ez) => {
-        // Creeper blast carves crater & damages player if nearby
-        const r = 2;
-        for (let dx = -r; dx <= r; dx++) {
-          for (let dy = -r; dy <= r; dy++) {
-            for (let dz = -r; dz <= r; dz++) {
-              if (dx * dx + dy * dy + dz * dz <= 5) {
-                const bx = Math.floor(ex) + dx;
-                const by = Math.floor(ey) + dy;
-                const bz = Math.floor(ez) + dz;
-                const bid = world.getBlock(bx, by, bz);
-                if (bid !== 0 && getBlockDef(bid).hardness >= 0) {
-                  world.setBlock(bx, by, bz, 0);
-                  worldSave.recordBlock(bx, by, bz, 0);
-                  particles.burst(bx, by, bz, bid, 3);
-                }
-              }
-            }
-          }
-        }
-        const pd = Math.hypot(player.pos.x - ex, player.pos.y - ey, player.pos.z - ez);
-        if (pd < 5.5) applyPlayerDamage(Math.max(2, Math.round((5.5 - pd) * 2.2)), player.pos.x - ex, player.pos.z - ez);
-      }
+      (ex, ey, ez) => explodeAt(ex, ey, ez, 2)
     );
+
+    if (cropTimers.size > 0) {
+      for (const [key, rem] of cropTimers.entries()) {
+        const next = rem - dt;
+        if (next <= 0) {
+          cropTimers.delete(key);
+          const [cx, cy, cz] = key.split(',').map(Number);
+          const wheatId = BLOCK_BY_NAME.get('wheat')?.id;
+          if (wheatId && world.getBlock(cx, cy, cz) === wheatId) {
+            particles.burst(cx, cy, cz, wheatId, 6);
+          }
+        } else {
+          cropTimers.set(key, next);
+        }
+      }
+    }
 
     if (isSurv) {
       hungerTickTimer += dt;
@@ -2539,12 +3193,12 @@ function animate(now) {
       ? `${getBlockDef(state.currentTarget.id).name} (h=${getBlockDef(state.currentTarget.id).hardness}) @ ${state.currentTarget.x}, ${state.currentTarget.y}, ${state.currentTarget.z}`
       : 'none';
     $('hud-debug').textContent =
-      `CraftWeb v2.0 • MC ${MC_CATALOG_VERSION} (${TOTAL_REGISTERED_BLOCKS} khối, ${ITEM_DEFS.length} vật phẩm) • ${state.mode === 'multiplayer' ? (state.bridgeMode === 'http' ? 'HTTP Bridge' : 'WS Bridge') : 'Local Voxel'}\n` +
-      `FPS: ${state.fps} | Tam giác: ${world.triangleCount} | Mob: ${localMobs.mobs.length} | Drop: ${localMobs.drops.length}\n` +
+      `CraftWeb v3.0 • MC ${MC_CATALOG_VERSION} (${TOTAL_REGISTERED_BLOCKS} khối, ${ITEM_DEFS.length} vật phẩm) • ${state.mode === 'multiplayer' ? (state.bridgeMode === 'http' ? 'HTTP Bridge' : 'WS Bridge') : 'Local Voxel'}\n` +
+      `FPS: ${state.fps} | Tam giác: ${world.triangleCount} | Mob: ${localMobs.mobs.length} | Giáp: ${playerInv.getArmorPoints()}/20 | XP: Lv.${state.xpLevel}\n` +
       `XYZ: ${px} / ${py} / ${pz} | Seed: ${worldSave.seed}\n` +
       `Chunk: ${cx}, ${cz} | Hướng: ${facing}\n` +
       `Nhìn vào: ${targetTxt}\n` +
-      `Section: ${world.sections.size} | Save deltas: ${worldSave.deltas.size}`;
+      `Section: ${world.sections.size} | Rương: ${playerInv.chests.size} | Deltas: ${worldSave.deltas.size}`;
   }
 }
 

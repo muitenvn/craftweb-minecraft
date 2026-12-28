@@ -1,0 +1,17 @@
+# Render Blueprint — CraftWeb Cloud Java Desktop (OpenJDK 21 + noVNC)
+# NOTE: Real Minecraft Java needs >= 2GB–4GB RAM (paid plan).
+# Render Free Tier (512MB RAM / 0.1 CPU) is ONLY sufficient for the Node.js Bridge (render.yaml),
+# NOT for running a real Java desktop + modern Minecraft JVM.
+services:
+  - type: web
+    name: craftweb-java-desktop
+    runtime: docker
+    plan: standard
+    dockerfilePath: ./cloud-java/Dockerfile
+    dockerContext: ./cloud-java
+    healthCheckPath: /
+    envVars:
+      - key: SCREEN_RES
+        value: "1280x720"
+      - key: VNC_PASSWORD
+        generateValue: true

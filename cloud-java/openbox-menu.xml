@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_menu xmlns="http://openbox.org/3.4/menu">
+  <menu id="root-menu" label="CraftWeb Java Desktop">
+    <separator label="Java &amp; Launcher (Open-source)" />
+    <item label="Cài / Chạy Prism Launcher">
+      <action name="Execute">
+        <command>xterm -title "Prism Launcher Setup" -e bash -c "~/setup-prism.sh; echo; read -p 'Nhấn Enter để đóng...'"</command>
+      </action>
+    </item>
+    <item label="Kiểm tra Java 21 &amp; OpenGL">
+      <action name="Execute">
+        <command>xterm -title "Java &amp; OpenGL Info" -e bash -c "java -version; echo; free -h; echo; glxinfo -B 2>/dev/null | head -n 25 || echo 'Chưa có glxinfo'; echo; read -p 'Nhấn Enter để đóng...'"</command>
+      </action>
+    </item>
+    <separator label="Hệ thống" />
+    <item label="Mở Terminal">
+      <action name="Execute">
+        <command>xterm</command>
+      </action>
+    </item>
+    <item label="Làm mới Menu">
+      <action name="Reconfigure" />
+    </item>
+  </menu>
+</openbox_menu>

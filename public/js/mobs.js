@@ -196,12 +196,43 @@ export class LocalMobSystem {
 
     if (best.hp <= 0) {
       this.spawnDrop(best.pos.x - 0.5, best.pos.y + 0.3, best.pos.z - 0.5, best.cfg.drop, 1 + (Math.random() > 0.5 ? 1 : 0));
+      if (best.type === 'cow') {
+        this.spawnDrop(best.pos.x - 0.5, best.pos.y + 0.4, best.pos.z - 0.5, 'leather', 1 + (Math.random() > 0.45 ? 1 : 0));
+      } else if (best.type === 'chicken') {
+        this.spawnDrop(best.pos.x - 0.5, best.pos.y + 0.4, best.pos.z - 0.5, 'feather', 1 + (Math.random() > 0.5 ? 1 : 0));
+      } else if (best.type === 'zombie' && Math.random() < 0.2) {
+        this.spawnDrop(best.pos.x - 0.5, best.pos.y + 0.4, best.pos.z - 0.5, 'iron_ingot', 1);
+      }
       this.particles.burst(best.pos.x - 0.5, best.pos.y + 0.5, best.pos.z - 0.5, 45, 10);
       this.group.remove(best.mesh);
       this.mobs = this.mobs.filter((x) => x !== best);
       if (onKill) onKill(best);
     }
     return true;
+  }
+
+  raycastShearSheep(origin, dir, maxDist = 4.2) {
+    for (const m of this.mobs) {
+      if (m.type !== 'sheep' || m.sheared) continue;
+      const cx = m.pos.x;
+      const cy = m.pos.y + m.cfg.h * 0.55;
+      const cz = m.pos.z;
+      const ox = cx - origin.x;
+      const oy = cy - origin.y;
+      const oz = cz - origin.z;
+      const proj = ox * dir.x + oy * dir.y + oz * dir.z;
+      if (proj < 0 || proj > maxDist) continue;
+      const px = origin.x + dir.x * proj;
+      const py = origin.y + dir.y * proj;
+      const pz = origin.z + dir.z * proj;
+      if (Math.hypot(px - cx, (py - cy) * 0.72, pz - cz) <= 0.85) {
+        m.sheared = true;
+        this.spawnDrop(m.pos.x - 0.5, m.pos.y + 0.4, m.pos.z - 0.5, 'white_wool', 1 + Math.floor(Math.random() * 2));
+        this.particles.burst(m.pos.x - 0.5, m.pos.y + 0.5, m.pos.z - 0.5, 35, 8);
+        return true;
+      }
+    }
+    return false;
   }
 
   update(dt, player, isNight, isSurvival, onPlayerDamage, onPickup, onExplode) {
