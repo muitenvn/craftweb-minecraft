@@ -137,7 +137,14 @@ export class VoxelWorld {
       side: THREE.DoubleSide,
     }));
 
+    this.useAO = true;
     this.triangleCount = 0;
+  }
+
+  markAllDirty() {
+    for (const key of this.sections.keys()) {
+      this.dirtySections.add(key);
+    }
   }
 
   clear() {
@@ -297,6 +304,7 @@ export class VoxelWorld {
   }
 
   calcCornerAO(wx, wy, wz, normal, cornerPos) {
+    if (!this.useAO) return 1.0;
     const [nx, ny, nz] = normal;
     const dx = cornerPos[0] === 1 ? 1 : -1;
     const dy = cornerPos[1] === 1 ? 1 : -1;

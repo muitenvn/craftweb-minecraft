@@ -458,47 +458,59 @@
     </div>
   </section>
 
-  <!-- Pause Menu -->
-  <section id="screen-pause" class="overlay-screen dark hidden">
-    <div class="modal-panel narrow">
-      <div class="modal-header">
-        <h2>Tạm dừng</h2>
-        <span id="pause-mode-text" style="font-size: 0.78rem; color: #ffe87a;"></span>
-      </div>
-      <div class="setting-row">
-        <span>Tầm nhìn (Chunks)</span>
-        <input id="setting-radius" type="range" min="2" max="6" step="1" value="4" />
-      </div>
-      <div class="setting-row">
-        <span>Độ nhạy nhìn</span>
-        <input id="setting-sens" type="range" min="5" max="45" step="1" value="22" />
-      </div>
-      <div class="setting-row">
-        <span>Đồ họa (FPS)</span>
-        <select id="setting-gfx" style="max-width:150px;padding:4px 8px;">
-          <option value="fast">Mượt (ưu tiên FPS)</option>
-          <option value="balanced">Cân bằng</option>
-          <option value="fancy">Đẹp (DPR cao)</option>
-        </select>
-      </div>
-      <div class="menu-buttons">
-        <button id="btn-resume" class="mc-btn primary">Tiếp tục chơi</button>
-        <div class="menu-row">
-          <button id="btn-pause-fs" class="mc-btn small">⛶ Toàn màn hình</button>
-          <button id="btn-pause-audio" class="mc-btn small">Âm thanh: Bật</button>
+  <!-- Authentic Minecraft Pause Menu -->
+  <section id="screen-pause" class="overlay-screen mc-menu-bg hidden">
+    <div class="mc-menu-wrap">
+      <div class="mc-menu-title">Trò chơi tạm dừng</div>
+      <div id="pause-mode-text" class="mc-menu-subtitle"></div>
+      <div class="mc-pause-stack">
+        <button id="btn-resume" class="mc-java-btn full">Trở về trò chơi</button>
+        <div class="mc-java-grid">
+          <button id="btn-open-options" class="mc-java-btn">Cài đặt...</button>
+          <button id="btn-load-rp" class="mc-java-btn" title="Nạp Resource Pack .zip của riêng bạn ngay trên trình duyệt">Gói tài nguyên...</button>
         </div>
-        <div class="menu-row">
-          <button id="btn-pause-gamemode" class="mc-btn small">Sinh tồn / Sáng tạo</button>
-          <button id="btn-pause-respawn" class="mc-btn small">Về hồi sinh</button>
+        <div class="mc-java-grid">
+          <button id="btn-pause-gamemode" class="mc-java-btn">Chế độ: Sáng tạo</button>
+          <button id="btn-pause-respawn" class="mc-java-btn">Về điểm hồi sinh</button>
         </div>
-        <div class="menu-row">
-          <button id="btn-load-rp" class="mc-btn small" title="Nạp Resource Pack .zip của riêng bạn ngay trên trình duyệt">Nạp Pack (.zip)</button>
-          <button id="btn-reset-rp" class="mc-btn small">Texture mặc định</button>
-        </div>
-        <input id="rp-file-input" type="file" accept=".zip" class="hidden" />
-        <p id="rp-status" style="font-size:0.72rem;color:#b4bcb6;text-align:center;">Texture gốc tự tạo • Hỗ trợ nạp file .zip riêng trên trình duyệt.</p>
-        <button id="btn-new-world" class="mc-btn small">Tạo thế giới mới (Seed mới)</button>
-        <button id="btn-disconnect" class="mc-btn danger">Rời thế giới / Về menu</button>
+        <button id="btn-new-world" class="mc-java-btn full">Tạo thế giới mới (Seed mới)</button>
+        <button id="btn-disconnect" class="mc-java-btn full">Lưu và về màn hình chính</button>
+      </div>
+      <input id="rp-file-input" type="file" accept=".zip" class="hidden" />
+      <p id="rp-status" class="mc-menu-note">Texture gốc pixel-art • Hỗ trợ nạp file Resource Pack (.zip) riêng.</p>
+    </div>
+  </section>
+
+  <!-- Authentic Minecraft 2-Column Options Submenu -->
+  <section id="screen-options" class="overlay-screen mc-menu-bg hidden">
+    <div class="mc-menu-wrap wide">
+      <div class="mc-menu-title">Cài đặt</div>
+      <div class="mc-opt-grid">
+        <label class="mc-java-slider">
+          <input id="setting-fov" type="range" min="55" max="105" step="1" value="72" />
+          <span class="mc-java-slider-label">Góc nhìn (FOV): <span id="val-fov">72</span></span>
+        </label>
+        <label class="mc-java-slider">
+          <input id="setting-radius" type="range" min="2" max="6" step="1" value="4" />
+          <span class="mc-java-slider-label">Tầm nhìn: <span id="val-radius">4</span> chunks</span>
+        </label>
+        <label class="mc-java-slider">
+          <input id="setting-volume" type="range" min="0" max="100" step="1" value="100" />
+          <span class="mc-java-slider-label">Âm lượng: <span id="val-volume">100%</span></span>
+        </label>
+        <label class="mc-java-slider">
+          <input id="setting-sens" type="range" min="5" max="45" step="1" value="22" />
+          <span class="mc-java-slider-label">Độ nhạy chuột: <span id="val-sens">100%</span></span>
+        </label>
+        <button id="btn-opt-gfx" class="mc-java-btn" type="button">Đồ họa: Cân bằng</button>
+        <button id="btn-opt-ao" class="mc-java-btn" type="button">Ánh sáng mịn (AO): Bật</button>
+        <button id="btn-opt-clouds" class="mc-java-btn" type="button">Mây: Bật</button>
+        <button id="btn-opt-bob" class="mc-java-btn" type="button">Lắc góc nhìn: Bật</button>
+        <button id="btn-pause-fs" class="mc-java-btn" type="button">Toàn màn hình</button>
+        <button id="btn-reset-rp" class="mc-java-btn" type="button">Đặt lại Texture gốc</button>
+      </div>
+      <div class="mc-opt-footer">
+        <button id="btn-options-done" class="mc-java-btn done" type="button">Xong</button>
       </div>
     </div>
   </section>

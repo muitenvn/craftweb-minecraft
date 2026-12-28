@@ -65,141 +65,169 @@ function drawSpecks(ctx, ox, oy, color, count, seed, minY = 2, maxY = 13) {
   }
 }
 
+// Helper: paint a cozy clustered 4-tone seamless pixel-art base (no harsh TV-static noise)
+function drawClustered(ctx, ox, oy, palette, seed, clumpBias = 0.65) {
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      // Smooth wrap-around value lookup using 2x2 neighborhood weighting
+      const gx = x >> 1;
+      const gy = y >> 1;
+      const coarse = hash2(gx & 7, gy & 7, seed);
+      const fine = hash2(x, y, seed + 17);
+      const v = coarse * clumpBias + fine * (1 - clumpBias);
+      const idx = Math.min(palette.length - 1, Math.floor(v * palette.length));
+      ctx.fillStyle = palette[idx];
+      ctx.fillRect(ox + x, oy + y, 1, 1);
+    }
+  }
+}
+
 function drawTile(ctx, name, ox, oy) {
   const s = TILE_SIZE;
   ctx.clearRect(ox, oy, s, s);
 
   switch (name) {
     case 'grass_top':
-      drawNoise(ctx, ox, oy, 0x62a840, 22, 11);
-      drawSpecks(ctx, ox, oy, shade(0x4a8a2e, -6), 18, 12, 0, 15);
-      drawSpecks(ctx, ox, oy, shade(0x7cc452, 8), 14, 13, 0, 15);
+      drawClustered(ctx, ox, oy, ['#5e943a', '#68a241', '#71ae47', '#7ab64f'], 11, 0.62);
+      // Soft little grass blade tufts
+      ctx.fillStyle = '#538632';
+      [[2, 3], [9, 6], [13, 12], [5, 13]].forEach(([x, y]) => ctx.fillRect(ox + x, oy + y, 2, 1));
+      ctx.fillStyle = '#84bf57';
+      [[4, 2], [11, 4], [1, 10], [8, 11]].forEach(([x, y]) => ctx.fillRect(ox + x, oy + y, 1, 2));
       break;
     case 'dirt':
-      drawNoise(ctx, ox, oy, 0x866043, 20, 21);
-      drawSpecks(ctx, ox, oy, '#6b4a31', 12, 22, 0, 15);
-      drawSpecks(ctx, ox, oy, '#9d7555', 8, 23, 0, 15);
+      drawClustered(ctx, ox, oy, ['#725036', '#815c3f', '#8e6647', '#9b7251'], 21, 0.68);
+      ctx.fillStyle = '#68472e';
+      [[3, 4], [10, 2], [13, 10], [5, 12]].forEach(([x, y]) => ctx.fillRect(ox + x, oy + y, 2, 1));
+      ctx.fillStyle = '#a88160';
+      [[7, 5], [2, 11], [11, 8]].forEach(([x, y]) => ctx.fillRect(ox + x, oy + y, 1, 1));
       break;
     case 'grass_side':
-      drawNoise(ctx, ox, oy, 0x866043, 18, 21);
-      drawSpecks(ctx, ox, oy, '#6b4a31', 10, 22, 4, 15);
-      for (let x = 0; x < 16; x++) {
-        const drop = 2 + Math.floor(hash2(x, 1, 31) * 3);
-        for (let y = 0; y < drop; y++) {
-          const n = (hash2(x, y, 32) - 0.5) * 28;
-          ctx.fillStyle = shade(y === drop - 1 ? 0x4f8e31 : 0x64ac42, n);
-          ctx.fillRect(ox + x, oy + y, 1, 1);
+      drawTile(ctx, 'dirt', ox, oy);
+      {
+        const drops = [3, 4, 4, 3, 2, 3, 4, 5, 4, 3, 2, 3, 4, 4, 3, 3];
+        for (let x = 0; x < 16; x++) {
+          const d = drops[x];
+          // Subtle shadow pixel under hanging grass edge
+          ctx.fillStyle = 'rgba(42, 26, 16, 0.32)';
+          ctx.fillRect(ox + x, oy + d, 1, 1);
+          for (let y = 0; y < d; y++) {
+            const p = y === 0 ? '#7ab64f' : y === d - 1 ? '#578b35' : '#69a342';
+            ctx.fillStyle = (x + y) % 5 === 0 && y > 0 && y < d - 1 ? '#5e963b' : p;
+            ctx.fillRect(ox + x, oy + y, 1, 1);
+          }
         }
       }
       break;
     case 'grass_snow_side':
-      drawNoise(ctx, ox, oy, 0x866043, 18, 21);
-      for (let x = 0; x < 16; x++) {
-        const drop = 3 + Math.floor(hash2(x, 1, 35) * 3);
-        for (let y = 0; y < drop; y++) {
-          ctx.fillStyle = shade(0xeaf2f7, (hash2(x, y, 36) - 0.5) * 16);
-          ctx.fillRect(ox + x, oy + y, 1, 1);
+      drawTile(ctx, 'dirt', ox, oy);
+      {
+        const drops = [3, 4, 5, 4, 3, 4, 5, 4, 3, 3, 4, 5, 4, 3, 4, 3];
+        for (let x = 0; x < 16; x++) {
+          const d = drops[x];
+          ctx.fillStyle = 'rgba(60, 72, 88, 0.25)';
+          ctx.fillRect(ox + x, oy + d, 1, 1);
+          for (let y = 0; y < d; y++) {
+            ctx.fillStyle = y === 0 ? '#f4f8fc' : y === d - 1 ? '#cfdce8' : '#e5eef5';
+            ctx.fillRect(ox + x, oy + y, 1, 1);
+          }
         }
       }
       break;
     case 'stone':
-      drawNoise(ctx, ox, oy, 0x808080, 18, 41);
-      for (let i = 0; i < 6; i++) {
-        const y = Math.floor(hash2(i, 2, 42) * 14);
-        const x = Math.floor(hash2(i, 4, 42) * 10);
-        const w = 3 + Math.floor(hash2(i, 5, 42) * 5);
-        ctx.fillStyle = shade(0x666666, (i % 2) * 12);
-        ctx.fillRect(ox + x, oy + y, w, 1);
-      }
+      drawClustered(ctx, ox, oy, ['#727477', '#7d7f82', '#87898c', '#919396'], 41, 0.72);
+      // Soft horizontal geological strata (subtle, calm on eyes)
+      ctx.fillStyle = 'rgba(92,94,98,0.35)';
+      ctx.fillRect(ox + 2, oy + 4, 5, 1);
+      ctx.fillRect(ox + 9, oy + 10, 5, 1);
+      ctx.fillRect(ox + 1, oy + 13, 4, 1);
+      ctx.fillStyle = 'rgba(215,218,222,0.22)';
+      ctx.fillRect(ox + 3, oy + 3, 4, 1);
+      ctx.fillRect(ox + 8, oy + 9, 4, 1);
       break;
     case 'deepslate':
-      drawNoise(ctx, ox, oy, 0x484b52, 16, 44);
-      for (let y = 0; y < 16; y += 2) {
-        ctx.fillStyle = 'rgba(20,22,26,0.28)';
-        ctx.fillRect(ox + (y % 4), oy + y, 8, 1);
+      drawClustered(ctx, ox, oy, ['#3e4148', '#484b53', '#52565f', '#5d616b'], 44, 0.7);
+      for (let y = 0; y < 16; y += 3) {
+        ctx.fillStyle = 'rgba(20,22,28,0.28)';
+        ctx.fillRect(ox + ((y * 3) % 8), oy + y, 7, 1);
       }
       break;
     case 'andesite':
-      drawNoise(ctx, ox, oy, 0x8c8d8f, 22, 45);
-      drawSpecks(ctx, ox, oy, '#6f7173', 14, 46, 0, 15);
-      drawSpecks(ctx, ox, oy, '#a9abae', 12, 47, 0, 15);
+      drawClustered(ctx, ox, oy, ['#76787a', '#858789', '#949698', '#a3a5a7'], 45, 0.65);
       break;
     case 'granite':
-      drawNoise(ctx, ox, oy, 0x9c6e5b, 22, 48);
-      drawSpecks(ctx, ox, oy, '#7b5344', 12, 49, 0, 15);
-      drawSpecks(ctx, ox, oy, '#bc8f7b', 10, 50, 0, 15);
+      drawClustered(ctx, ox, oy, ['#805a4c', '#946a5a', '#a67b6a', '#b68e7e'], 48, 0.65);
       break;
     case 'diorite':
-      drawNoise(ctx, ox, oy, 0xcacbc8, 22, 51);
-      drawSpecks(ctx, ox, oy, '#8d8f8e', 14, 52, 0, 15);
-      drawSpecks(ctx, ox, oy, '#e4e6e3', 12, 53, 0, 15);
+      drawClustered(ctx, ox, oy, ['#9fa2a0', '#b8bab8', '#d0d2d0', '#e3e5e2'], 51, 0.65);
       break;
     case 'cobblestone':
     case 'mossy_cobblestone':
-      ctx.fillStyle = '#505050';
+      ctx.fillStyle = '#5c5e61';
       ctx.fillRect(ox, oy, 16, 16);
       {
-        const rects = [
-          [0, 0, 7, 5], [8, 0, 8, 4], [0, 6, 4, 5], [5, 5, 6, 5], [12, 5, 4, 6],
-          [0, 12, 6, 4], [7, 11, 5, 5], [13, 12, 3, 4],
+        const stones = [
+          [1, 1, 6, 4], [8, 1, 7, 3], [0, 6, 4, 4], [5, 5, 5, 5], [11, 5, 5, 5],
+          [1, 11, 5, 4], [7, 11, 5, 4], [13, 11, 3, 4],
         ];
-        rects.forEach(([rx, ry, rw, rh], i) => {
-          const base = 0x7b7b7b + ((i % 3) - 1) * 0x0b0b0b;
-          for (let y = ry; y < ry + rh; y++) {
-            for (let x = rx; x < rx + rw; x++) {
-              const edge = x === rx || y === ry ? 14 : (x === rx + rw - 1 || y === ry + rh - 1 ? -18 : 0);
-              const n = (hash2(x, y, 61) - 0.5) * 16;
-              ctx.fillStyle = shade(base, edge + n);
-              ctx.fillRect(ox + x, oy + y, 1, 1);
-            }
-          }
+        const tone = ['#7c7e82', '#87898d', '#737579', '#8f9194'];
+        stones.forEach(([rx, ry, rw, rh], i) => {
+          const base = tone[i % tone.length];
+          ctx.fillStyle = base;
+          ctx.fillRect(ox + rx, oy + ry, rw, rh);
+          // Soft top highlight & bottom shade (cozy rounded pebble feel)
+          ctx.fillStyle = 'rgba(235,238,242,0.28)';
+          ctx.fillRect(ox + rx, oy + ry, Math.max(1, rw - 1), 1);
+          ctx.fillStyle = 'rgba(40,42,46,0.28)';
+          ctx.fillRect(ox + rx, oy + ry + rh - 1, rw, 1);
         });
         if (name === 'mossy_cobblestone') {
-          drawSpecks(ctx, ox, oy, '#4d7c32', 22, 62, 0, 15);
-          drawSpecks(ctx, ox, oy, '#639a42', 12, 63, 0, 15);
+          ctx.fillStyle = '#527f37';
+          [[0, 4, 3, 2], [7, 9, 4, 2], [11, 0, 3, 2], [2, 13, 3, 2]].forEach(([x, y, w, h]) => ctx.fillRect(ox + x, oy + y, w, h));
+          ctx.fillStyle = '#6da149';
+          [[1, 4, 2, 1], [8, 9, 2, 1], [12, 0, 1, 1]].forEach(([x, y, w, h]) => ctx.fillRect(ox + x, oy + y, w, h));
         }
       }
       break;
     case 'bedrock':
-      drawNoise(ctx, ox, oy, 0x3b3b3b, 42, 71);
-      drawSpecks(ctx, ox, oy, '#1a1a1a', 18, 72, 0, 15);
-      drawSpecks(ctx, ox, oy, '#696969', 10, 73, 0, 15);
+      drawClustered(ctx, ox, oy, ['#26272a', '#3b3d42', '#52555c', '#696c73'], 71, 0.58);
       break;
     case 'sand':
-      drawNoise(ctx, ox, oy, 0xdcc98e, 16, 81);
-      drawSpecks(ctx, ox, oy, '#c7b272', 12, 82, 0, 15);
-      drawSpecks(ctx, ox, oy, '#efe0a8', 10, 83, 0, 15);
+      drawClustered(ctx, ox, oy, ['#ccb882', '#d7c48e', '#e2d09c', '#ead9aa'], 81, 0.72);
+      ctx.fillStyle = 'rgba(176,154,96,0.25)';
+      ctx.fillRect(ox + 2, oy + 5, 6, 1);
+      ctx.fillRect(ox + 9, oy + 12, 5, 1);
       break;
     case 'gravel':
-      drawNoise(ctx, ox, oy, 0x878381, 32, 91);
-      drawSpecks(ctx, ox, oy, '#615d5b', 14, 92, 0, 15);
-      drawSpecks(ctx, ox, oy, '#aca7a3', 12, 93, 0, 15);
+      drawClustered(ctx, ox, oy, ['#6b6765', '#7e7a78', '#908c89', '#a5a09c'], 91, 0.55);
       break;
     case 'clay':
-      drawNoise(ctx, ox, oy, 0x9ea5b2, 16, 94);
+      drawClustered(ctx, ox, oy, ['#9199a8', '#9ea6b5', '#aab2c0', '#b5bcc9'], 94, 0.72);
       break;
     case 'sandstone_top':
-      drawNoise(ctx, ox, oy, 0xd9c78f, 14, 95);
-      ctx.strokeStyle = 'rgba(165,142,88,0.45)';
+      drawClustered(ctx, ox, oy, ['#ccb782', '#d9c692', '#e4d3a1'], 95, 0.72);
+      ctx.strokeStyle = 'rgba(155,134,82,0.32)';
       ctx.strokeRect(ox + 0.5, oy + 0.5, 15, 15);
       break;
     case 'sandstone_side':
-      drawNoise(ctx, ox, oy, 0xd9c78f, 12, 96);
-      ctx.fillStyle = '#bba468';
-      ctx.fillRect(ox, oy + 4, 16, 1);
-      ctx.fillRect(ox, oy + 11, 16, 1);
-      ctx.fillStyle = '#e7d7a3';
+      drawClustered(ctx, ox, oy, ['#ccb782', '#d9c692', '#e4d3a1'], 96, 0.72);
+      ctx.fillStyle = '#e9daa9';
       ctx.fillRect(ox, oy, 16, 3);
+      ctx.fillStyle = '#bba46b';
+      ctx.fillRect(ox, oy + 3, 16, 1);
+      ctx.fillRect(ox, oy + 10, 16, 1);
       break;
     case 'oak_log':
     case 'spruce_log':
       {
-        const base = name === 'spruce_log' ? 0x4b331d : 0x6b5130;
+        const cols = name === 'spruce_log'
+          ? ['#342314', '#402c1a', '#4d3621', '#5a4028']
+          : ['#523c24', '#60472b', '#6d5132', '#7a5c3a'];
         for (let x = 0; x < 16; x++) {
-          const streak = (hash2(x, 0, name === 'spruce_log' ? 105 : 101) - 0.5) * 26;
+          const ridge = Math.floor(hash2(x, 0, name === 'spruce_log' ? 105 : 101) * cols.length);
           for (let y = 0; y < 16; y++) {
-            const n = (hash2(x, y, 102) - 0.5) * 14;
-            ctx.fillStyle = shade(base, streak + n);
+            const v = (ridge + (hash2(x, y >> 1, 102) > 0.65 ? 1 : 0)) % cols.length;
+            ctx.fillStyle = cols[v];
             ctx.fillRect(ox + x, oy + y, 1, 1);
           }
         }
@@ -209,41 +237,53 @@ function drawTile(ctx, name, ox, oy) {
     case 'spruce_log_top':
     case 'birch_log_top':
       {
-        const bark = name === 'spruce_log_top' ? '#432d19' : name === 'birch_log_top' ? '#dcdbd4' : '#654c2c';
-        const inner = name === 'spruce_log_top' ? 0x87613d : name === 'birch_log_top' ? 0xcbb688 : 0xb28f58;
+        const bark = name === 'spruce_log_top' ? '#3d2916' : name === 'birch_log_top' ? '#d9d7d0' : '#5e4628';
+        const ringA = name === 'spruce_log_top' ? '#8c6540' : name === 'birch_log_top' ? '#d2be90' : '#ba9662';
+        const ringB = name === 'spruce_log_top' ? '#704f30' : name === 'birch_log_top' ? '#bca575' : '#9d7b4b';
         ctx.fillStyle = bark;
         ctx.fillRect(ox, oy, 16, 16);
         for (let y = 1; y < 15; y++) {
           for (let x = 1; x < 15; x++) {
             const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
-            const ring = Math.round(d) % 2 === 0 ? -12 : 8;
-            ctx.fillStyle = shade(inner, ring + (hash2(x, y, 108) - 0.5) * 10);
+            ctx.fillStyle = Math.round(d) % 2 === 0 ? ringB : ringA;
             ctx.fillRect(ox + x, oy + y, 1, 1);
           }
         }
       }
       break;
     case 'birch_log':
-      drawNoise(ctx, ox, oy, 0xe3e1d9, 14, 111);
-      drawSpecks(ctx, ox, oy, '#383632', 14, 112, 1, 14);
-      ctx.fillStyle = '#3d3b37';
-      ctx.fillRect(ox + 2, oy + 4, 5, 1);
-      ctx.fillRect(ox + 9, oy + 10, 5, 2);
+      drawClustered(ctx, ox, oy, ['#d6d4cd', '#e2e0da', '#eceae4'], 111, 0.72);
+      ctx.fillStyle = '#474541';
+      ctx.fillRect(ox + 2, oy + 3, 5, 1);
+      ctx.fillRect(ox + 9, oy + 9, 5, 2);
       ctx.fillRect(ox + 1, oy + 12, 4, 1);
+      ctx.fillStyle = '#6c6a64';
+      ctx.fillRect(ox + 10, oy + 4, 3, 1);
+      ctx.fillRect(ox + 4, oy + 8, 3, 1);
       break;
     case 'oak_planks':
     case 'birch_planks':
     case 'spruce_planks':
       {
-        const base = name === 'birch_planks' ? 0xc8b47b : name === 'spruce_planks' ? 0x735333 : 0xa9824f;
-        drawNoise(ctx, ox, oy, base, 14, name.length * 17);
-        for (let y = 0; y < 16; y += 4) {
-          ctx.fillStyle = shade(base, -34);
-          ctx.fillRect(ox, oy + y, 16, 1);
-          ctx.fillStyle = shade(base, 14);
+        const pal = name === 'birch_planks'
+          ? { fill: '#cbb57f', hi: '#d9c694', grain: '#bfa76e', seam: '#9d8754' }
+          : name === 'spruce_planks'
+            ? { fill: '#755333', hi: '#84603c', grain: '#6a4a2d', seam: '#4f351e' }
+            : { fill: '#a98552', hi: '#b89460', grain: '#9b7745', seam: '#7a5b32' };
+        ctx.fillStyle = pal.fill;
+        ctx.fillRect(ox, oy, 16, 16);
+        for (let row = 0; row < 4; row++) {
+          const y = row * 4;
+          // Soft top edge highlight
+          ctx.fillStyle = pal.hi;
           ctx.fillRect(ox, oy + y + 1, 16, 1);
-          const joint = ((y / 4) * 7 + 5) % 14 + 1;
-          ctx.fillStyle = shade(base, -32);
+          // Subtle wood grain streak
+          ctx.fillStyle = pal.grain;
+          ctx.fillRect(ox + ((row * 5 + 2) % 10), oy + y + 2, 6, 1);
+          // Clean muted seam
+          ctx.fillStyle = pal.seam;
+          ctx.fillRect(ox, oy + y, 16, 1);
+          const joint = ((row * 7) + 4) % 14 + 1;
           ctx.fillRect(ox + joint, oy + y, 1, 4);
         }
       }
@@ -251,44 +291,61 @@ function drawTile(ctx, name, ox, oy) {
     case 'oak_leaves':
     case 'birch_leaves':
       {
-        const base = name === 'birch_leaves' ? 0x6ea64b : 0x4b8f2d;
-        const dark = name === 'birch_leaves' ? 0x4d7d30 : 0x31661b;
-        const light = name === 'birch_leaves' ? 0x8bc263 : 0x6bb541;
+        const pal = name === 'birch_leaves'
+          ? ['#4e7b31', '#60913d', '#73a64b', '#87ba5b']
+          : ['#34631e', '#437928', '#549033', '#67a541'];
+        // Soft clustered 2x2 leaf puffs with sparse intentional gaps (looks like cozy trees, NOT static)
+        const pattern = [
+          '1220122311201223',
+          '2321233202312331',
+          '0122321012232102',
+          '1232101223210122',
+          '2310223210223210',
+          '1223123122312312',
+          '2012232012232012',
+          '1223210122321012',
+          '2321022321022321',
+          '0231233122312331',
+          '1223210212232102',
+          '2321012223210122',
+          '1022321010223210',
+          '2231231222312312',
+          '0122320101223201',
+          '2232101222321012',
+        ];
         for (let y = 0; y < 16; y++) {
           for (let x = 0; x < 16; x++) {
-            const h = hash2(x, y, name === 'birch_leaves' ? 123 : 121);
-            if (h < 0.22) continue; // cutout holes like real MC leaves
-            ctx.fillStyle = h > 0.72 ? shade(light, (h - 0.72) * 35) : h < 0.45 ? shade(dark, -4) : shade(base, (h - 0.5) * 24);
+            const ch = pattern[y][x];
+            if (ch === '0' && (x + y) % 2 === 0) continue; // gentle cutout gaps
+            ctx.fillStyle = pal[ch === '0' ? 0 : Number(ch)];
             ctx.fillRect(ox + x, oy + y, 1, 1);
           }
         }
       }
       break;
     case 'water':
-      drawNoise(ctx, ox, oy, 0x2e7de0, 18, 131, 0.72);
-      ctx.fillStyle = 'rgba(130, 195, 255, 0.45)';
-      ctx.fillRect(ox + 2, oy + 3, 6, 1);
-      ctx.fillRect(ox + 8, oy + 9, 5, 1);
+      drawClustered(ctx, ox, oy, ['rgba(44,116,204,0.78)', 'rgba(54,130,218,0.78)', 'rgba(66,144,230,0.78)'], 131, 0.72);
+      ctx.fillStyle = 'rgba(165, 214, 255, 0.35)';
+      ctx.fillRect(ox + 2, oy + 4, 5, 1);
+      ctx.fillRect(ox + 9, oy + 10, 5, 1);
       ctx.fillRect(ox + 1, oy + 13, 4, 1);
       break;
     case 'lava':
-      drawNoise(ctx, ox, oy, 0xe85a15, 36, 135);
-      drawSpecks(ctx, ox, oy, '#ffd23b', 16, 136, 0, 15);
-      drawSpecks(ctx, ox, oy, '#9e2306', 10, 137, 0, 15);
+      drawClustered(ctx, ox, oy, ['#b83409', '#d94c14', '#f27c1f', '#ffb938'], 135, 0.68);
       break;
     case 'glass':
-      ctx.fillStyle = 'rgba(195, 232, 250, 0.16)';
+      ctx.fillStyle = 'rgba(202, 234, 250, 0.14)';
       ctx.fillRect(ox, oy, 16, 16);
-      ctx.fillStyle = 'rgba(218, 244, 255, 0.85)';
+      ctx.fillStyle = 'rgba(206, 236, 250, 0.72)';
       ctx.fillRect(ox, oy, 16, 1);
       ctx.fillRect(ox, oy + 15, 16, 1);
       ctx.fillRect(ox, oy, 1, 16);
       ctx.fillRect(ox + 15, oy, 1, 16);
-      // Glint streaks
-      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      // Clean subtle diagonal glint
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
       ctx.fillRect(ox + 3, oy + 3, 2, 1);
-      ctx.fillRect(ox + 2, oy + 4, 2, 1);
-      ctx.fillRect(ox + 10, oy + 11, 2, 1);
+      ctx.fillRect(ox + 2, oy + 4, 1, 2);
+      ctx.fillRect(ox + 12, oy + 11, 1, 2);
       break;
     case 'coal_ore':
     case 'iron_ore':
@@ -298,58 +355,75 @@ function drawTile(ctx, name, ox, oy) {
       drawTile(ctx, 'stone', ox, oy);
       {
         const color = {
-          coal_ore: '#222224',
-          iron_ore: '#d8b091',
-          gold_ore: '#f7d23c',
-          diamond_ore: '#48e8e0',
-          emerald_ore: '#27d95c',
+          coal_ore: '#2b2d30',
+          iron_ore: '#d8b496',
+          gold_ore: '#f5ce42',
+          diamond_ore: '#50e8df',
+          emerald_ore: '#2bd962',
         }[name];
-        const pts = [[3, 3], [5, 4], [10, 3], [11, 5], [4, 10], [6, 11], [11, 10], [9, 12], [7, 7]];
-        ctx.fillStyle = color;
-        pts.forEach(([px, py]) => ctx.fillRect(ox + px, oy + py, 2, 2));
-        ctx.fillStyle = 'rgba(255,255,255,0.45)';
-        if (name !== 'coal_ore') {
-          ctx.fillRect(ox + 3, oy + 3, 1, 1);
-          ctx.fillRect(ox + 10, oy + 3, 1, 1);
-          ctx.fillRect(ox + 4, oy + 10, 1, 1);
-        }
+        const shadeCol = {
+          coal_ore: '#191a1c',
+          iron_ore: '#a88468',
+          gold_ore: '#c4961a',
+          diamond_ore: '#20a8a3',
+          emerald_ore: '#16963e',
+        }[name];
+        const pts = [[3, 3, 2, 2], [9, 3, 3, 2], [4, 9, 3, 2], [11, 10, 2, 2], [7, 6, 2, 2]];
+        pts.forEach(([px, py, pw, ph]) => {
+          ctx.fillStyle = shadeCol;
+          ctx.fillRect(ox + px, oy + py, pw, ph);
+          ctx.fillStyle = color;
+          ctx.fillRect(ox + px, oy + py, Math.max(1, pw - 1), Math.max(1, ph - 1));
+          if (name !== 'coal_ore') {
+            ctx.fillStyle = 'rgba(255,255,255,0.5)';
+            ctx.fillRect(ox + px, oy + py, 1, 1);
+          }
+        });
       }
       break;
     case 'bricks':
-      ctx.fillStyle = '#c5bfb5';
+      // Soft warm muted mortar instead of blinding white!
+      ctx.fillStyle = '#998c82';
       ctx.fillRect(ox, oy, 16, 16);
-      for (let row = 0; row < 4; row++) {
-        const y = row * 4;
-        const off = (row % 2) * 4;
-        for (let b = -1; b < 3; b++) {
-          const x = b * 8 + off;
-          for (let dy = 0; dy < 3; dy++) {
+      {
+        const bTones = ['#9d5142', '#92483a', '#a65a49', '#8c4437'];
+        for (let row = 0; row < 4; row++) {
+          const y = row * 4;
+          const off = (row % 2) * 4;
+          for (let b = -1; b < 3; b++) {
+            const x = b * 8 + off;
+            const col = bTones[(row * 3 + b + 4) % bTones.length];
             for (let dx = 0; dx < 7; dx++) {
               const px = x + dx;
               if (px < 0 || px >= 16) continue;
-              ctx.fillStyle = shade(0x9c4534, (hash2(px, y + dy, 151) - 0.5) * 28);
-              ctx.fillRect(ox + px, oy + y + dy, 1, 1);
+              ctx.fillStyle = col;
+              ctx.fillRect(ox + px, oy + y, 1, 3);
+              ctx.fillStyle = 'rgba(255,220,200,0.16)';
+              ctx.fillRect(ox + px, oy + y, 1, 1);
+              ctx.fillStyle = 'rgba(40,18,14,0.18)';
+              ctx.fillRect(ox + px, oy + y + 2, 1, 1);
             }
           }
         }
       }
       break;
     case 'stone_bricks':
-      ctx.fillStyle = '#4e4e4e';
+      ctx.fillStyle = '#5c5e62';
       ctx.fillRect(ox, oy, 16, 16);
       for (let row = 0; row < 2; row++) {
         const y = row * 8;
         const off = row * 4;
         for (let b = -1; b < 3; b++) {
           const x = b * 8 + off;
-          for (let dy = 0; dy < 7; dy++) {
-            for (let dx = 0; dx < 7; dx++) {
-              const px = x + dx;
-              if (px < 0 || px >= 16) continue;
-              const edge = dy === 0 ? 12 : (dy === 6 ? -12 : 0);
-              ctx.fillStyle = shade(0x828282, edge + (hash2(px, y + dy, 155) - 0.5) * 16);
-              ctx.fillRect(ox + px, oy + y + dy, 1, 1);
-            }
+          for (let dx = 0; dx < 7; dx++) {
+            const px = x + dx;
+            if (px < 0 || px >= 16) continue;
+            ctx.fillStyle = '#84868a';
+            ctx.fillRect(ox + px, oy + y, 1, 7);
+            ctx.fillStyle = 'rgba(240,242,245,0.22)';
+            ctx.fillRect(ox + px, oy + y, 1, 1);
+            ctx.fillStyle = 'rgba(45,47,52,0.22)';
+            ctx.fillRect(ox + px, oy + y + 6, 1, 1);
           }
         }
       }
@@ -433,89 +507,126 @@ function drawTile(ctx, name, ox, oy) {
       ctx.fillRect(ox + 7, oy + 7, 2, 2);
       break;
     case 'tnt_bottom':
-      drawNoise(ctx, ox, oy, 0xb63024, 18, 171);
-      break;
-    case 'obsidian':
-      drawNoise(ctx, ox, oy, 0x1e162a, 18, 181);
-      drawSpecks(ctx, ox, oy, '#3d2a5c', 12, 182, 0, 15);
-      drawSpecks(ctx, ox, oy, '#0d0914', 12, 183, 0, 15);
-      break;
-    case 'glowstone':
-      drawNoise(ctx, ox, oy, 0xd8a84b, 36, 185);
-      drawSpecks(ctx, ox, oy, '#fff2b0', 22, 186, 0, 15);
-      drawSpecks(ctx, ox, oy, '#7f551e', 14, 187, 0, 15);
-      break;
-    case 'netherrack':
-      drawNoise(ctx, ox, oy, 0x763434, 24, 188);
-      drawSpecks(ctx, ox, oy, '#521e1e', 14, 189, 0, 15);
-      drawSpecks(ctx, ox, oy, '#994a44', 10, 190, 0, 15);
-      break;
-    case 'snow':
-      drawNoise(ctx, ox, oy, 0xeef5fa, 12, 191);
-      break;
-    case 'ice':
-      drawNoise(ctx, ox, oy, 0x8dc7fa, 16, 192, 0.78);
-      ctx.fillStyle = 'rgba(255,255,255,0.6)';
-      ctx.fillRect(ox + 2, oy + 2, 4, 1);
-      ctx.fillRect(ox + 1, oy + 3, 2, 1);
-      ctx.fillRect(ox + 9, oy + 11, 5, 1);
-      break;
-    case 'cactus_side':
-      drawNoise(ctx, ox, oy, 0x4c8a2c, 16, 195);
-      for (let x = 2; x < 16; x += 4) {
-        ctx.fillStyle = '#33611d';
+      drawClustered(ctx, ox, oy, ['#9c271d', '#b02f23', '#c2362a', '#cc4033'], 171, 0.72);
+      for (let x = 0; x < 16; x += 4) {
+        ctx.fillStyle = 'rgba(55,14,10,0.28)';
         ctx.fillRect(ox + x, oy, 1, 16);
       }
-      drawSpecks(ctx, ox, oy, '#1b3010', 8, 196, 1, 14);
+      break;
+    case 'obsidian':
+      drawClustered(ctx, ox, oy, ['#100a1a', '#1b1229', '#271b38', '#382752'], 181, 0.68);
+      ctx.fillStyle = '#4c3670';
+      [[2, 3, 2, 1], [10, 6, 2, 2], [5, 11, 2, 1], [12, 12, 2, 1]].forEach(([x, y, w, h]) => ctx.fillRect(ox + x, oy + y, w, h));
+      ctx.fillStyle = '#09060f';
+      [[6, 2, 2, 2], [3, 8, 2, 2], [11, 10, 2, 1]].forEach(([x, y, w, h]) => ctx.fillRect(ox + x, oy + y, w, h));
+      break;
+    case 'glowstone':
+      drawClustered(ctx, ox, oy, ['#8c6021', '#b88332', '#e0b04e', '#f5d27a'], 185, 0.65);
+      ctx.fillStyle = '#fff5c2';
+      [[2, 2, 3, 2], [9, 3, 3, 2], [4, 8, 3, 3], [11, 10, 3, 2], [1, 12, 2, 2]].forEach(([x, y, w, h]) => ctx.fillRect(ox + x, oy + y, w, h));
+      ctx.fillStyle = '#6e4714';
+      [[6, 1, 2, 2], [1, 6, 2, 2], [8, 7, 2, 2], [13, 6, 2, 2], [7, 13, 3, 2]].forEach(([x, y, w, h]) => ctx.fillRect(ox + x, oy + y, w, h));
+      break;
+    case 'netherrack':
+      drawClustered(ctx, ox, oy, ['#4d1e1e', '#632828', '#783432', '#8e403d'], 188, 0.66);
+      ctx.fillStyle = '#a34e49';
+      [[3, 3, 2, 1], [10, 5, 2, 1], [4, 11, 3, 1]].forEach(([x, y, w, h]) => ctx.fillRect(ox + x, oy + y, w, h));
+      ctx.fillStyle = '#381414';
+      [[7, 2, 2, 2], [1, 7, 2, 1], [12, 10, 2, 2]].forEach(([x, y, w, h]) => ctx.fillRect(ox + x, oy + y, w, h));
+      break;
+    case 'snow':
+      drawClustered(ctx, ox, oy, ['#dfeaf2', '#e8f1f8', '#f0f7fc', '#f7fbff'], 191, 0.72);
+      break;
+    case 'ice':
+      ctx.fillStyle = 'rgba(138,196,248,0.78)';
+      ctx.fillRect(ox, oy, 16, 16);
+      ctx.fillStyle = 'rgba(168,216,255,0.65)';
+      ctx.fillRect(ox + 1, oy + 1, 14, 14);
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.fillRect(ox + 2, oy + 2, 4, 1);
+      ctx.fillRect(ox + 2, oy + 3, 2, 1);
+      ctx.fillRect(ox + 1, oy + 4, 1, 2);
+      ctx.fillRect(ox + 10, oy + 11, 4, 1);
+      ctx.fillRect(ox + 12, oy + 10, 2, 1);
+      ctx.fillStyle = 'rgba(104,162,224,0.35)';
+      ctx.fillRect(ox, oy + 15, 16, 1);
+      ctx.fillRect(ox + 15, oy, 1, 16);
+      break;
+    case 'cactus_side':
+      drawClustered(ctx, ox, oy, ['#3e7a24', '#4a8b2d', '#549634', '#5da33a'], 195, 0.72);
+      for (let x = 2; x < 16; x += 4) {
+        ctx.fillStyle = '#2d5c19';
+        ctx.fillRect(ox + x, oy, 1, 16);
+        ctx.fillStyle = 'rgba(134,204,84,0.28)';
+        ctx.fillRect(ox + x + 1, oy, 1, 16);
+      }
+      ctx.fillStyle = '#182b0e';
+      [[1, 3], [5, 7], [9, 2], [13, 10], [1, 12], [9, 13]].forEach(([x, y]) => ctx.fillRect(ox + x, oy + y, 1, 1));
       break;
     case 'cactus_top':
-      drawNoise(ctx, ox, oy, 0x5c9c3a, 16, 197);
-      ctx.strokeStyle = '#33611d';
-      ctx.strokeRect(ox + 1.5, oy + 1.5, 13, 13);
+      drawClustered(ctx, ox, oy, ['#468329', '#529332', '#60a33d'], 197, 0.72);
+      ctx.fillStyle = '#2e5d1a';
+      ctx.fillRect(ox + 1, oy + 1, 14, 1); ctx.fillRect(ox + 1, oy + 14, 14, 1);
+      ctx.fillRect(ox + 1, oy + 1, 1, 14); ctx.fillRect(ox + 14, oy + 1, 1, 14);
+      ctx.fillStyle = '#77bd4e';
+      ctx.fillRect(ox + 4, oy + 4, 8, 8);
+      ctx.fillStyle = '#529332';
+      ctx.fillRect(ox + 6, oy + 6, 4, 4);
       break;
     case 'gold_block':
-      drawNoise(ctx, ox, oy, 0xf2c938, 16, 201);
-      ctx.strokeStyle = '#b98515';
-      ctx.strokeRect(ox + 0.5, oy + 0.5, 15, 15);
-      ctx.fillStyle = '#fff39e';
-      ctx.fillRect(ox + 2, oy + 2, 5, 2);
+      drawClustered(ctx, ox, oy, ['#dfa924', '#ecc033', '#f5d14c', '#fae072'], 201, 0.74);
+      ctx.fillStyle = '#b57f12';
+      ctx.fillRect(ox, oy, 16, 1); ctx.fillRect(ox, oy + 15, 16, 1);
+      ctx.fillRect(ox, oy, 1, 16); ctx.fillRect(ox + 15, oy, 1, 16);
+      ctx.fillStyle = '#fff5b0';
+      ctx.fillRect(ox + 1, oy + 1, 14, 1); ctx.fillRect(ox + 1, oy + 1, 1, 14);
+      ctx.fillRect(ox + 3, oy + 3, 4, 1); ctx.fillRect(ox + 3, oy + 4, 2, 1);
       break;
     case 'iron_block':
-      drawNoise(ctx, ox, oy, 0xd8dce0, 12, 202);
-      ctx.strokeStyle = '#9aa1a8';
-      ctx.strokeRect(ox + 0.5, oy + 0.5, 15, 15);
+      drawClustered(ctx, ox, oy, ['#c8cdd2', '#d5d9de', '#dfe3e7', '#eaedf0'], 202, 0.74);
+      ctx.fillStyle = '#8e969e';
+      ctx.fillRect(ox, oy, 16, 1); ctx.fillRect(ox, oy + 15, 16, 1);
+      ctx.fillRect(ox, oy, 1, 16); ctx.fillRect(ox + 15, oy, 1, 16);
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(ox + 2, oy + 2, 5, 2);
+      ctx.fillRect(ox + 1, oy + 1, 14, 1); ctx.fillRect(ox + 1, oy + 1, 1, 14);
+      ctx.fillRect(ox + 3, oy + 3, 4, 1);
       break;
     case 'diamond_block':
-      drawNoise(ctx, ox, oy, 0x54e3dc, 18, 203);
-      ctx.strokeStyle = '#1da5a8';
-      ctx.strokeRect(ox + 0.5, oy + 0.5, 15, 15);
-      ctx.fillStyle = '#c4fffc';
-      ctx.fillRect(ox + 2, oy + 2, 5, 2);
+      drawClustered(ctx, ox, oy, ['#3dc4c4', '#50d8d6', '#67e8e4', '#8bf5f0'], 203, 0.72);
+      ctx.fillStyle = '#1b9498';
+      ctx.fillRect(ox, oy, 16, 1); ctx.fillRect(ox, oy + 15, 16, 1);
+      ctx.fillRect(ox, oy, 1, 16); ctx.fillRect(ox + 15, oy, 1, 16);
+      ctx.fillStyle = '#d4fffc';
+      ctx.fillRect(ox + 1, oy + 1, 14, 1); ctx.fillRect(ox + 1, oy + 1, 1, 14);
+      ctx.fillRect(ox + 3, oy + 3, 4, 1); ctx.fillRect(ox + 3, oy + 4, 2, 1);
       break;
-    case 'wool_white': drawNoise(ctx, ox, oy, 0xeaeaea, 16, 210); break;
-    case 'wool_red': drawNoise(ctx, ox, oy, 0xb5342d, 18, 211); break;
-    case 'wool_blue': drawNoise(ctx, ox, oy, 0x335ab5, 18, 212); break;
-    case 'wool_green': drawNoise(ctx, ox, oy, 0x4b8732, 18, 213); break;
-    case 'wool_yellow': drawNoise(ctx, ox, oy, 0xe8c435, 18, 214); break;
+    case 'wool_white': drawClustered(ctx, ox, oy, ['#dedede', '#e8e8e8', '#f0f0f0', '#f6f6f6'], 210, 0.72); break;
+    case 'wool_red': drawClustered(ctx, ox, oy, ['#9c2822', '#b0312b', '#c23a33', '#cc443d'], 211, 0.72); break;
+    case 'wool_blue': drawClustered(ctx, ox, oy, ['#284996', '#3258b0', '#3d66c2', '#4772cf'], 212, 0.72); break;
+    case 'wool_green': drawClustered(ctx, ox, oy, ['#3f7529', '#4c8633', '#58943c', '#63a146'], 213, 0.72); break;
+    case 'wool_yellow': drawClustered(ctx, ox, oy, ['#d4ad22', '#e3bc2c', '#f0cb3a', '#f7d952'], 214, 0.72); break;
     case 'chest_top':
-      drawNoise(ctx, ox, oy, 0xb88433, 14, 220);
-      ctx.strokeStyle = '#472c10';
-      ctx.strokeRect(ox + 0.5, oy + 0.5, 15, 15);
+      drawClustered(ctx, ox, oy, ['#9e6d24', '#ae7b2e', '#bd8837', '#c79340'], 220, 0.72);
+      ctx.fillStyle = '#472c10';
+      ctx.fillRect(ox, oy, 16, 1); ctx.fillRect(ox, oy + 15, 16, 1);
+      ctx.fillRect(ox, oy, 1, 16); ctx.fillRect(ox + 15, oy, 1, 16);
+      ctx.fillStyle = '#2e1c0a';
+      ctx.fillRect(ox + 1, oy + 1, 14, 1); ctx.fillRect(ox + 1, oy + 14, 14, 1);
+      ctx.fillRect(ox + 1, oy + 1, 1, 14); ctx.fillRect(ox + 14, oy + 1, 1, 14);
       break;
     case 'chest_side':
-      drawNoise(ctx, ox, oy, 0xa87528, 14, 221);
-      ctx.fillStyle = '#3b240d';
+      drawClustered(ctx, ox, oy, ['#96651f', '#a67328', '#b58030', '#c08b38'], 221, 0.72);
+      ctx.fillStyle = '#472c10';
+      ctx.fillRect(ox, oy, 16, 1); ctx.fillRect(ox, oy + 15, 16, 1);
+      ctx.fillRect(ox, oy, 1, 16); ctx.fillRect(ox + 15, oy, 1, 16);
+      ctx.fillStyle = '#331f0b';
       ctx.fillRect(ox, oy + 5, 16, 1);
-      ctx.strokeStyle = '#472c10';
-      ctx.strokeRect(ox + 0.5, oy + 0.5, 15, 15);
       break;
     case 'chest_front':
       drawTile(ctx, 'chest_side', ox, oy);
-      ctx.fillStyle = '#d4d8dc';
+      ctx.fillStyle = '#dde2e6';
       ctx.fillRect(ox + 7, oy + 4, 2, 4);
-      ctx.fillStyle = '#70757a';
+      ctx.fillStyle = '#6c7278';
       ctx.fillRect(ox + 7, oy + 6, 2, 2);
       break;
     case 'poppy':

@@ -2411,4 +2411,243 @@ body.is-touch .touch-controls.active {
   }
 }
 
+/* ===== Authentic Minecraft Pause Menu & 2-Column Options Screen ===== */
+.mc-menu-bg {
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
 
+.mc-menu-wrap {
+  width: min(420px, 92vw);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.mc-menu-wrap.wide {
+  width: min(636px, 94vw);
+}
+
+.mc-menu-title {
+  font-family: var(--font-ui);
+  font-size: 1.32rem;
+  font-weight: 700;
+  color: #ffffff;
+  text-shadow: 2px 2px 0 #262626;
+  letter-spacing: 0.2px;
+  margin-bottom: 2px;
+}
+
+.mc-menu-subtitle {
+  font-size: 0.78rem;
+  color: #e6e6a8;
+  text-shadow: 1px 1px 0 #1f1f1f;
+  margin-top: -8px;
+  margin-bottom: 4px;
+}
+
+.mc-pause-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mc-java-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.mc-opt-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 10px;
+}
+
+.mc-opt-footer {
+  margin-top: 10px;
+  width: min(300px, 70%);
+  display: flex;
+  justify-content: center;
+}
+
+.mc-java-btn {
+  position: relative;
+  height: 40px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  font-family: var(--font-ui);
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #f0f0f0;
+  text-shadow: 2px 2px 0 #383838;
+  background: #6f6f6f;
+  border: 2px solid #000000;
+  border-radius: 0;
+  cursor: pointer;
+  box-shadow:
+    inset 2px 2px 0 rgba(255, 255, 255, 0.34),
+    inset -2px -3px 0 rgba(0, 0, 0, 0.36);
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mc-java-btn:hover {
+  background: #7d869c;
+  border-color: #ffffff;
+  color: #ffffa0;
+  box-shadow:
+    inset 2px 2px 0 rgba(255, 255, 255, 0.32),
+    inset -2px -3px 0 rgba(20, 28, 52, 0.45);
+}
+
+.mc-java-btn:active {
+  background: #575757;
+  box-shadow:
+    inset 2px 2px 0 rgba(0, 0, 0, 0.4),
+    inset -2px -2px 0 rgba(255, 255, 255, 0.14);
+}
+
+.mc-java-btn.done {
+  width: 100%;
+  max-width: 300px;
+}
+
+.mc-java-slider {
+  position: relative;
+  height: 40px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #2f2f2f;
+  border: 2px solid #000000;
+  border-radius: 0;
+  box-shadow:
+    inset 2px 2px 0 rgba(0, 0, 0, 0.42),
+    inset -1px -1px 0 rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+}
+
+.mc-java-slider:hover {
+  border-color: #ffffff;
+}
+
+.mc-java-slider input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  cursor: ew-resize;
+  z-index: 1;
+}
+
+.mc-java-slider input[type="range"]::-webkit-slider-runnable-track {
+  height: 100%;
+  background: transparent;
+}
+
+.mc-java-slider input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 36px;
+  background: #6d6d6d;
+  border: 2px solid #000000;
+  border-radius: 0;
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.36),
+    inset -1px -2px 0 rgba(0, 0, 0, 0.36);
+}
+
+.mc-java-slider:hover input[type="range"]::-webkit-slider-thumb {
+  background: #8492b5;
+}
+
+.mc-java-slider input[type="range"]::-moz-range-track {
+  height: 100%;
+  background: transparent;
+}
+
+.mc-java-slider input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 36px;
+  background: #6d6d6d;
+  border: 2px solid #000000;
+  border-radius: 0;
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.36),
+    inset -1px -2px 0 rgba(0, 0, 0, 0.36);
+}
+
+.mc-java-slider-label {
+  position: relative;
+  z-index: 3;
+  pointer-events: none;
+  font-family: var(--font-ui);
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #f0f0f0;
+  text-shadow: 2px 2px 0 #1e1e1e;
+}
+
+.mc-menu-note {
+  font-size: 0.72rem;
+  color: #d4d4d4;
+  text-shadow: 1px 1px 0 #1e1e1e;
+  text-align: center;
+  margin-top: 2px;
+}
+
+@media (max-height: 520px) {
+  .mc-menu-wrap {
+    width: min(440px, 90vw);
+    gap: 6px;
+  }
+  .mc-menu-wrap.wide {
+    width: min(640px, 94vw);
+    gap: 6px;
+  }
+  .mc-menu-title {
+    font-size: 1.08rem;
+    margin-bottom: 0;
+  }
+  .mc-pause-stack,
+  .mc-java-grid,
+  .mc-opt-grid {
+    gap: 6px;
+  }
+  .mc-java-btn,
+  .mc-java-slider {
+    height: 34px;
+    font-size: 0.78rem;
+  }
+  .mc-java-slider-label {
+    font-size: 0.76rem;
+  }
+  .mc-java-slider input[type="range"]::-webkit-slider-thumb {
+    height: 30px;
+  }
+  .mc-java-slider input[type="range"]::-moz-range-thumb {
+    height: 30px;
+  }
+  .mc-opt-footer {
+    margin-top: 6px;
+  }
+}

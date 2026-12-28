@@ -127,6 +127,7 @@ const state = {
   authMode: localStorage.getItem(STORAGE_KEYS.authMode) === 'microsoft' ? 'microsoft' : 'offline',
   selectedVersion: localStorage.getItem(STORAGE_KEYS.selectedVersion) || '26.1',
   paused: false,
+  optionsOpen: false,
   chatOpen: false,
   inventoryOpen: false,
   debugOpen: false,
@@ -135,7 +136,11 @@ const state = {
   dragLooking: false,
   lastPointer: { x: 0, y: 0 },
   gfxQuality: localStorage.getItem('craftweb_gfx') || (isTouchDevice ? 'fast' : 'balanced'),
-  renderRadius: isTouchDevice ? 3 : 4,
+  renderRadius: Number(localStorage.getItem('craftweb_radius')) || (isTouchDevice ? 3 : 4),
+  baseFov: Number(localStorage.getItem('craftweb_fov')) || 72,
+  showClouds: localStorage.getItem('craftweb_clouds') !== '0',
+  viewBob: localStorage.getItem('craftweb_bob') !== '0',
+  useAO: localStorage.getItem('craftweb_ao') !== '0',
   timeOfDay: 6000, // 0..24000 (6000 = noon)
   health: 20,
   food: 20,
@@ -213,15 +218,20 @@ function applyGfxQuality(mode = state.gfxQuality) {
   renderer.setSize(window.innerWidth, window.innerHeight);
   const sel = $('setting-gfx');
   if (sel) sel.value = state.gfxQuality;
+  const btn = $('btn-opt-gfx');
+  if (btn) {
+    const label = state.gfxQuality === 'fast' ? 'Mượt' : state.gfxQuality === 'fancy' ? 'Đẹp' : 'Cân bằng';
+    btn.textContent = `Đồ họa: ${label}`;
+  }
 }
 applyGfxQuality(state.gfxQuality);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x88c4f7);
-scene.fog = new THREE.Fog(0x88c4f7, 36, 76);
+scene.fog = new THREE.Fog(0x88c4f7, state.renderRadius * 9, state.renderRadius * 18);
 
-const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 160);
+const camera = new THREE.PerspectiveCamera(state.baseFov, window.innerWidth / window.innerHeight, 0.1, 160);
 camera.rotation.order = 'YXZ';
 
 // Lights (calibrated for sRGB CanvasTexture + linear vertex AO)
@@ -254,6 +264,7 @@ for (let i = 0; i < 24; i++) {
   cloudGroup.add(m);
 }
 scene.add(cloudGroup);
+cloudGroup.visible = state.showClouds;
 
 // Block highlight wireframe
 const highlightBox = new THREE.LineSegments(
@@ -290,6 +301,7 @@ camera.add(handGroup);
 scene.add(camera);
 
 const world = new VoxelWorld(scene);
+world.useAO = state.useAO;
 const player = new PlayerController(world);
 const entities = new EntityManager(scene);
 const particles = new ParticleSystem(scene);
@@ -1228,12 +1240,16 @@ function updateModeBadge() {
     badge.textContent = `Chơi đơn • ${label}`;
     badge.classList.remove('online');
     $('pause-mode-text').textContent = `Chơi đơn (${label})`;
-    $('btn-pause-gamemode').classList.remove('hidden');
+    const gmBtn = $('btn-pause-gamemode');
+    if (gmBtn) {
+      gmBtn.classList.remove('hidden');
+      gmBtn.textContent = `Chế độ: ${label}`;
+    }
   } else if (state.mode === 'multiplayer' && state.serverInfo) {
     badge.textContent = `${state.serverInfo.host}:${state.serverInfo.port} • ${state.username}`;
     badge.classList.add('online');
     $('pause-mode-text').textContent = `Multiplayer (${state.serverInfo.version})`;
-    $('btn-pause-gamemode').classList.add('hidden');
+    $('btn-pause-gamemode')?.classList.add('hidden');
   }
 }
 
@@ -1246,6 +1262,7 @@ function showScreen(name) {
     'screen-multiplayer',
     'screen-connecting',
     'screen-pause',
+    'screen-options',
     'screen-inventory',
     'screen-creative',
     'screen-chest',
@@ -1393,8 +1410,14 @@ function renderVersionManager() {
 function setAudioEnabled(on) {
   sound.enabled = on;
   const label = `Âm thanh: ${on ? 'Bật' : 'Tắt'}`;
-  $('btn-toggle-audio-menu').textContent = label;
-  $('btn-pause-audio').textContent = label;
+  const menuBtn = $('btn-toggle-audio-menu');
+  if (menuBtn) menuBtn.textContent = label;
+  const pauseBtn = $('btn-pause-audio');
+  if (pauseBtn) pauseBtn.textContent = label;
+  const volSlider = $('setting-volume');
+  const volVal = $('val-volume');
+  if (volSlider) volSlider.value = String(on ? Math.round((sound.volume || 1) * 100) : 0);
+  if (volVal) volVal.textContent = on ? `${Math.round((sound.volume || 1) * 100)}%` : 'Tắt';
 }
 
 function giveStarterSurvivalKit() {
@@ -2269,6 +2292,7 @@ $('btn-reset-rp')?.addEventListener('click', () => {
 function togglePause(open) {
   if (state.mode === 'menu' || state.dead) return;
   state.paused = open;
+  state.optionsOpen = false;
   if (open) {
     exitLock();
     showScreen('screen-pause');
@@ -2612,8 +2636,8 @@ $('btn-sp-mode').addEventListener('click', () => {
   if (lbl) lbl.textContent = state.spGamemode === 'creative' ? 'Sáng tạo' : 'Sinh tồn';
   sound.playClick();
 });
-$('btn-toggle-audio-menu').addEventListener('click', () => setAudioEnabled(!sound.enabled));
-$('btn-pause-audio').addEventListener('click', () => setAudioEnabled(!sound.enabled));
+$('btn-toggle-audio-menu')?.addEventListener('click', () => setAudioEnabled(!sound.enabled));
+$('btn-pause-audio')?.addEventListener('click', () => setAudioEnabled(!sound.enabled));
 
 $('btn-multiplayer').addEventListener('click', () => {
   sound.playClick();
@@ -2745,21 +2769,115 @@ $('btn-respawn-death').addEventListener('click', () => {
 });
 $('btn-death-menu').addEventListener('click', () => returnToMenu());
 
-$('setting-radius').addEventListener('input', (e) => {
+function syncOptionsUi() {
+  const fovSlider = $('setting-fov');
+  const fovVal = $('val-fov');
+  if (fovSlider) fovSlider.value = String(state.baseFov);
+  if (fovVal) fovVal.textContent = String(state.baseFov);
+
+  const radSlider = $('setting-radius');
+  const radVal = $('val-radius');
+  if (radSlider) radSlider.value = String(state.renderRadius);
+  if (radVal) radVal.textContent = String(state.renderRadius);
+
+  const volPct = Math.round((sound.volume ?? 1) * 100);
+  const volSlider = $('setting-volume');
+  const volVal = $('val-volume');
+  if (volSlider) volSlider.value = String(sound.enabled ? volPct : 0);
+  if (volVal) volVal.textContent = sound.enabled && volPct > 0 ? `${volPct}%` : 'Tắt';
+
+  const sensRaw = Math.round(player.sensitivity * 10000);
+  const sensSlider = $('setting-sens');
+  const sensVal = $('val-sens');
+  if (sensSlider) sensSlider.value = String(sensRaw);
+  if (sensVal) sensVal.textContent = `${Math.round((sensRaw / 22) * 100)}%`;
+
+  const gfxBtn = $('btn-opt-gfx');
+  if (gfxBtn) {
+    const label = state.gfxQuality === 'fast' ? 'Mượt' : state.gfxQuality === 'fancy' ? 'Đẹp' : 'Cân bằng';
+    gfxBtn.textContent = `Đồ họa: ${label}`;
+  }
+  const aoBtn = $('btn-opt-ao');
+  if (aoBtn) aoBtn.textContent = `Ánh sáng mịn (AO): ${state.useAO ? 'Bật' : 'Tắt'}`;
+  const cloudBtn = $('btn-opt-clouds');
+  if (cloudBtn) cloudBtn.textContent = `Mây: ${state.showClouds ? 'Bật' : 'Tắt'}`;
+  const bobBtn = $('btn-opt-bob');
+  if (bobBtn) bobBtn.textContent = `Lắc góc nhìn: ${state.viewBob ? 'Bật' : 'Tắt'}`;
+}
+syncOptionsUi();
+
+$('btn-open-options')?.addEventListener('click', () => {
+  sound.playClick();
+  syncOptionsUi();
+  state.optionsOpen = true;
+  showScreen('screen-options');
+});
+$('btn-options-done')?.addEventListener('click', () => {
+  sound.playClick();
+  state.optionsOpen = false;
+  showScreen('screen-pause');
+});
+
+$('setting-fov')?.addEventListener('input', (e) => {
+  state.baseFov = Number(e.target.value);
+  localStorage.setItem('craftweb_fov', String(state.baseFov));
+  camera.fov = player.sprinting ? state.baseFov + 8 : state.baseFov;
+  camera.updateProjectionMatrix();
+  if ($('val-fov')) $('val-fov').textContent = String(state.baseFov);
+});
+$('setting-radius')?.addEventListener('input', (e) => {
   state.renderRadius = Number(e.target.value);
+  localStorage.setItem('craftweb_radius', String(state.renderRadius));
   scene.fog.near = state.renderRadius * 9;
   scene.fog.far = state.renderRadius * 18;
+  if ($('val-radius')) $('val-radius').textContent = String(state.renderRadius);
   if (state.mode === 'multiplayer') {
     bridgeSend({ type: 'set_radius', radius: state.renderRadius });
   }
 });
-$('setting-radius').value = String(state.renderRadius);
-$('setting-sens').addEventListener('input', (e) => {
-  player.sensitivity = Number(e.target.value) / 10000;
+$('setting-volume')?.addEventListener('input', (e) => {
+  const pct = Number(e.target.value);
+  sound.setVolume(pct / 100);
+  if ($('val-volume')) $('val-volume').textContent = pct > 0 ? `${pct}%` : 'Tắt';
+  const menuBtn = $('btn-toggle-audio-menu');
+  if (menuBtn) menuBtn.textContent = `Âm thanh: ${pct > 0 ? 'Bật' : 'Tắt'}`;
+});
+$('setting-sens')?.addEventListener('input', (e) => {
+  const val = Number(e.target.value);
+  player.sensitivity = val / 10000;
+  if ($('val-sens')) $('val-sens').textContent = `${Math.round((val / 22) * 100)}%`;
 });
 $('setting-gfx')?.addEventListener('change', (e) => {
   applyGfxQuality(e.target.value);
   showToast(`Đồ họa: ${e.target.value === 'fast' ? 'Mượt (FPS)' : e.target.value === 'fancy' ? 'Đẹp' : 'Cân bằng'}`);
+});
+$('btn-opt-gfx')?.addEventListener('click', () => {
+  const order = ['fast', 'balanced', 'fancy'];
+  const next = order[(order.indexOf(state.gfxQuality) + 1) % order.length];
+  applyGfxQuality(next);
+  sound.playClick();
+  showToast(`Đồ họa: ${next === 'fast' ? 'Mượt (FPS)' : next === 'fancy' ? 'Đẹp' : 'Cân bằng'}`);
+});
+$('btn-opt-ao')?.addEventListener('click', () => {
+  state.useAO = !state.useAO;
+  localStorage.setItem('craftweb_ao', state.useAO ? '1' : '0');
+  world.useAO = state.useAO;
+  world.markAllDirty();
+  sound.playClick();
+  syncOptionsUi();
+});
+$('btn-opt-clouds')?.addEventListener('click', () => {
+  state.showClouds = !state.showClouds;
+  localStorage.setItem('craftweb_clouds', state.showClouds ? '1' : '0');
+  cloudGroup.visible = state.showClouds;
+  sound.playClick();
+  syncOptionsUi();
+});
+$('btn-opt-bob')?.addEventListener('click', () => {
+  state.viewBob = !state.viewBob;
+  localStorage.setItem('craftweb_bob', state.viewBob ? '1' : '0');
+  sound.playClick();
+  syncOptionsUi();
 });
 
 document.querySelectorAll('.chat-chip').forEach((btn) => {
@@ -2797,7 +2915,10 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape') {
     e.preventDefault();
     if (state.inventoryOpen) toggleInventory(false);
-    else togglePause(!state.paused);
+    else if (state.optionsOpen) {
+      state.optionsOpen = false;
+      showScreen('screen-pause');
+    } else togglePause(!state.paused);
     return;
   }
   if (e.code === 'KeyE') {
@@ -3429,7 +3550,7 @@ function animate(now) {
 
   // Camera + walk bob + sprint FOV
   const eye = player.getEyePosition();
-  const bobAmp = player.onGround && Math.hypot(player.vel.x, player.vel.z) > 0.8 ? 0.045 : 0;
+  const bobAmp = state.viewBob && player.onGround && Math.hypot(player.vel.x, player.vel.z) > 0.8 ? 0.045 : 0;
   camera.position.set(eye.x, eye.y + Math.sin(player.walkPhase * 2) * bobAmp, eye.z);
   camera.rotation.y = player.yaw;
   camera.rotation.x = player.pitch;
@@ -3441,7 +3562,7 @@ function animate(now) {
   heldLight.position.set(eye.x, eye.y, eye.z);
   heldLight.intensity = emitsLight ? 1.8 : 0;
 
-  const targetFov = player.sprinting ? 80 : 72;
+  const targetFov = player.sprinting ? state.baseFov + 8 : state.baseFov;
   if (Math.abs(camera.fov - targetFov) > 0.1) {
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8);
     camera.updateProjectionMatrix();

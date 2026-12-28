@@ -4,11 +4,23 @@ class SoundEngine {
   constructor() {
     this.ctx = null;
     this.enabled = true;
+    const rawVol = typeof localStorage !== 'undefined' ? localStorage.getItem('craftweb_volume') : null;
+    const savedVol = rawVol === null || rawVol === '' ? 1.0 : Number(rawVol);
+    this.volume = Number.isFinite(savedVol) ? Math.max(0, Math.min(1, savedVol)) : 1.0;
+    this.enabled = this.volume > 0;
     this.lastStep = 0;
   }
 
+  setVolume(v) {
+    this.volume = Math.max(0, Math.min(1, Number(v) || 0));
+    this.enabled = this.volume > 0;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('craftweb_volume', String(this.volume));
+    }
+  }
+
   ensure() {
-    if (!this.enabled) return null;
+    if (!this.enabled || this.volume <= 0) return null;
     if (!this.ctx && (window.AudioContext || window.webkitAudioContext)) {
       const AC = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AC();
@@ -22,6 +34,7 @@ class SoundEngine {
   playNoiseBurst(duration, freq, q, gainVal, pitchDrop = 0.65) {
     const ctx = this.ensure();
     if (!ctx) return;
+    const scaledGain = Math.max(0.001, gainVal * this.volume);
     const now = ctx.currentTime;
     const len = Math.max(1, Math.floor(ctx.sampleRate * duration));
     const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -40,7 +53,7 @@ class SoundEngine {
     filter.Q.value = q;
 
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(gainVal, now);
+    gain.gain.setValueAtTime(scaledGain, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
     src.connect(filter);
@@ -52,13 +65,14 @@ class SoundEngine {
   playTone(freqStart, freqEnd, duration, type = 'sine', gainVal = 0.1) {
     const ctx = this.ensure();
     if (!ctx) return;
+    const scaledGain = Math.max(0.001, gainVal * this.volume);
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     osc.type = type;
     osc.frequency.setValueAtTime(freqStart, now);
     osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + duration);
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(gainVal, now);
+    gain.gain.setValueAtTime(scaledGain, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
     osc.connect(gain);
     gain.connect(ctx.destination);
