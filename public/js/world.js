@@ -1,15 +1,36 @@
-// Voxel World storing 16x16x16 sections with hidden-face culling & smooth vertex ambient occlusion
+// Voxel World storing 16x16x16 sections with AO-aware Greedy Meshing & tiled texture atlas
 import * as THREE from '../vendor/three/three.module.js';
 import { getBlockDef } from './blocks.js';
-import { createTextureAtlas, getFaceTileName, getTileUVs } from './textures.js';
+import { createTextureAtlas, getFaceTileName, getTileAtlasRect, getTileUVs } from './textures.js';
 
 export const SECTION_SIZE = 16;
 
-// 6 cube faces with outward normals, vertex order (CCW), and AO neighbor offsets
+function attachAtlasTilingShader(mat) {
+  mat.customProgramCacheKey = () => 'craftweb-atlas-tile-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <uv_pars_vertex>', '#include <uv_pars_vertex>\nattribute vec4 aTileRect;\nvarying vec4 vTileRect;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvTileRect = aTileRect;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <map_pars_fragment>', '#include <map_pars_fragment>\nvarying vec4 vTileRect;')
+      .replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+          vec2 cwUv = vTileRect.z > 0.0 ? (vTileRect.xy + (0.004 + 0.992 * fract(vMapUv)) * vTileRect.zw) : vMapUv;
+          vec4 sampledDiffuseColor = texture2D( map, cwUv );
+          diffuseColor *= sampledDiffuseColor;
+        #endif`
+      );
+  };
+  return mat;
+}
+
+// 6 cube faces with outward normals, vertex order (CCW), and greedy slice axes
 const FACES = [
   {
     name: 'top',
     dir: [0, 1, 0],
+    axis: 1, uAxis: 0, vAxis: 2,
     shade: 1.0,
     corners: [
       { pos: [0, 1, 1], uv: [0, 0] },
@@ -90,31 +111,31 @@ export class VoxelWorld {
 
     const atlas = createTextureAtlas();
     // Solid terrain WITHOUT alphaTest enables GPU early-Z rejection (huge mobile FPS boost)
-    this.opaqueMat = new THREE.MeshLambertMaterial({
+    this.opaqueMat = attachAtlasTilingShader(new THREE.MeshLambertMaterial({
       map: atlas.texture,
       vertexColors: true,
       side: THREE.FrontSide,
-    });
-    this.cutoutMat = new THREE.MeshLambertMaterial({
+    }));
+    this.cutoutMat = attachAtlasTilingShader(new THREE.MeshLambertMaterial({
       map: atlas.texture,
       vertexColors: true,
       alphaTest: 0.45,
       side: THREE.FrontSide,
-    });
+    }));
     this.cutoutCrossMat = new THREE.MeshLambertMaterial({
       map: atlas.texture,
       vertexColors: true,
       alphaTest: 0.4,
       side: THREE.DoubleSide,
     });
-    this.transMat = new THREE.MeshLambertMaterial({
+    this.transMat = attachAtlasTilingShader(new THREE.MeshLambertMaterial({
       map: atlas.texture,
       vertexColors: true,
       transparent: true,
       opacity: 0.82,
       depthWrite: false,
       side: THREE.DoubleSide,
-    });
+    }));
 
     this.triangleCount = 0;
   }
@@ -309,20 +330,19 @@ export class VoxelWorld {
     this.disposeSectionMesh(key);
     if (!sec) return;
 
-    const opaque = { pos: [], norm: [], uv: [], col: [], idx: [] };
-    const cutout = { pos: [], norm: [], uv: [], col: [], idx: [] };
+    const opaque = { pos: [], norm: [], uv: [], col: [], rect: [], idx: [] };
+    const cutout = { pos: [], norm: [], uv: [], col: [], rect: [], idx: [] };
     const cross = { pos: [], norm: [], uv: [], col: [], idx: [] };
-    const trans = { pos: [], norm: [], uv: [], col: [], idx: [] };
+    const trans = { pos: [], norm: [], uv: [], col: [], rect: [], idx: [] };
 
     const baseX = sx * 16;
     const baseY = sy * 16;
     const baseZ = sz * 16;
 
-    const pushQuad = (buf, verts, u0, v0, u1, v1, normal, shades, flipDiag = false, tintHex = 0) => {
+    const pushCrossQuad = (buf, verts, u0, v0, u1, v1, normal, shades, tintHex = 0) => {
       const start = buf.pos.length / 3;
       let tr = 1, tg = 1, tb = 1;
       if (tintHex) {
-        // Approximate sRGB -> linear for vibrant accurate vertex color tinting
         tr = Math.pow(((tintHex >> 16) & 255) / 255, 1.35);
         tg = Math.pow(((tintHex >> 8) & 255) / 255, 1.35);
         tb = Math.pow((tintHex & 255) / 255, 1.35);
@@ -335,6 +355,27 @@ export class VoxelWorld {
         const s = shades[i];
         buf.col.push(s * tr, s * tg, s * tb);
       }
+      buf.idx.push(start, start + 1, start + 2, start, start + 2, start + 3);
+    };
+
+    const pushTiledQuad = (buf, p0, p1, p2, p3, uSpan, vSpan, normal, shades, tileRect, flipDiag = false, tintHex = 0) => {
+      const start = buf.pos.length / 3;
+      let tr = 1, tg = 1, tb = 1;
+      if (tintHex) {
+        tr = Math.pow(((tintHex >> 16) & 255) / 255, 1.35);
+        tg = Math.pow(((tintHex >> 8) & 255) / 255, 1.35);
+        tb = Math.pow((tintHex & 255) / 255, 1.35);
+      }
+      const pts = [p0, p1, p2, p3];
+      const uvs = [[0, 0], [uSpan, 0], [uSpan, vSpan], [0, vSpan]];
+      for (let i = 0; i < 4; i++) {
+        buf.pos.push(pts[i][0], pts[i][1], pts[i][2]);
+        buf.norm.push(normal[0], normal[1], normal[2]);
+        buf.uv.push(uvs[i][0], uvs[i][1]);
+        const s = shades[i];
+        buf.col.push(s * tr, s * tg, s * tb);
+        buf.rect.push(tileRect.u0, tileRect.v0, tileRect.du, tileRect.dv);
+      }
       if (flipDiag) {
         buf.idx.push(start + 1, start + 2, start + 3, start + 1, start + 3, start);
       } else {
@@ -342,6 +383,28 @@ export class VoxelWorld {
       }
     };
 
+    const isFaceVisible = (id, def, isLiquid, isLeaves, wx, wy, wz, face) => {
+      const [nx, ny, nz] = face.dir;
+      if (ny === -1 && wy <= 0) return false;
+      const tx = wx + nx;
+      const ty = wy + ny;
+      const tz = wz + nz;
+      if ((nx !== 0 || nz !== 0) && wy < 28) {
+        const ncx = Math.floor(tx / 16);
+        const ncz = Math.floor(tz / 16);
+        if (ncx !== sx || ncz !== sz) {
+          if (!this.sections.has(sectionKey(ncx, sy, ncz))) return false;
+        }
+      }
+      const neighborId = this.getBlock(tx, ty, tz);
+      if (neighborId === id && (isLiquid || def.transparent || isLeaves)) return false;
+      const neighborDef = getBlockDef(neighborId);
+      if (neighborDef.opaque) return false;
+      if (isLeaves && neighborDef.name?.endsWith('_leaves')) return false;
+      return true;
+    };
+
+    // Pass 1: Non-cubic blocks (cross flora & partial shapes: slabs, beds, carpets, fences)
     for (let ly = 0; ly < 16; ly++) {
       const wy = baseY + ly;
       for (let lz = 0; lz < 16; lz++) {
@@ -349,7 +412,6 @@ export class VoxelWorld {
         for (let lx = 0; lx < 16; lx++) {
           const id = sec[(ly << 8) | (lz << 4) | lx];
           if (id === 0) continue;
-
           const def = getBlockDef(id);
           const wx = baseX + lx;
           const tint = def.tint || 0;
@@ -361,104 +423,215 @@ export class VoxelWorld {
             const d0 = 0.14;
             const d1 = 0.86;
             const sh = [0.95, 0.95, 1.0, 1.0];
-            pushQuad(cross, [
+            pushCrossQuad(cross, [
               { x: wx + d0, y: wy, z: wz + d0, u: 0, v: 0 },
               { x: wx + d1, y: wy, z: wz + d1, u: 1, v: 0 },
               { x: wx + d1, y: wy + h, z: wz + d1, u: 1, v: 1 },
               { x: wx + d0, y: wy + h, z: wz + d0, u: 0, v: 1 },
-            ], u0, v0, u1, v1, [0, 1, 0], sh, false, tint);
-            pushQuad(cross, [
+            ], u0, v0, u1, v1, [0, 1, 0], sh, tint);
+            pushCrossQuad(cross, [
               { x: wx + d1, y: wy, z: wz + d0, u: 0, v: 0 },
               { x: wx + d0, y: wy, z: wz + d1, u: 1, v: 0 },
               { x: wx + d0, y: wy + h, z: wz + d1, u: 1, v: 1 },
               { x: wx + d1, y: wy + h, z: wz + d0, u: 0, v: 1 },
-            ], u0, v0, u1, v1, [0, 1, 0], sh, false, tint);
+            ], u0, v0, u1, v1, [0, 1, 0], sh, tint);
             continue;
           }
 
           const nm = def.name || '';
-          const isLiquid = Boolean(def.liquid);
-          const isLeaves = nm.endsWith('_leaves');
-          const targetBuf = (isLiquid || (def.transparent && !def.cutout))
-            ? trans
-            : def.cutout
-              ? cutout
-              : opaque;
-
-          // Determine authentic non-cube shape height/inset for slabs, carpets, fences, pressure plates, beds
           const isSlab = !def.opaque && (nm.endsWith('_slab') || nm.endsWith('_bed'));
           const isCarpet = nm.endsWith('_carpet') || nm.endsWith('_pressure_plate') || nm === 'snow';
           const isFence = nm.endsWith('_fence') || nm.endsWith('_wall') || nm.endsWith('_post');
+          if (!isSlab && !isCarpet && !isFence) continue;
+
           const boxMinX = isFence ? 0.34 : 0;
           const boxMaxX = isFence ? 0.66 : 1;
           const boxMinZ = isFence ? 0.34 : 0;
           const boxMaxZ = isFence ? 0.66 : 1;
           const boxMaxY = isCarpet ? 0.08 : isSlab ? 0.5 : 1;
-          const isPartialShape = isSlab || isCarpet || isFence;
+          const targetBuf = (def.transparent && !def.cutout) ? trans : def.cutout ? cutout : opaque;
 
           for (const face of FACES) {
-            const [nx, ny, nz] = face.dir;
-            // Never draw bottom underside of world bedrock
-            if (ny === -1 && wy <= 0) continue;
-            if (!isPartialShape) {
-              const tx = wx + nx;
-              const ty = wy + ny;
-              const tz = wz + nz;
-              // Skip outer vertical underground walls facing completely unloaded chunk columns
-              if ((nx !== 0 || nz !== 0) && wy < 28) {
-                const ncx = Math.floor(tx / 16);
-                const ncz = Math.floor(tz / 16);
-                if (ncx !== sx || ncz !== sz) {
-                  if (!this.sections.has(sectionKey(ncx, sy, ncz))) {
-                    continue;
-                  }
-                }
-              }
-              const neighborId = this.getBlock(tx, ty, tz);
-              if (neighborId === id && (isLiquid || def.transparent || isLeaves)) continue;
-              const neighborDef = getBlockDef(neighborId);
-              if (neighborDef.opaque) continue;
-              if (isLeaves && neighborDef.name?.endsWith('_leaves')) continue;
+            if (face.dir[1] === -1 && wy <= 0) continue;
+            const tile = getFaceTileName(id, face.name);
+            const rect = getTileAtlasRect(tile);
+            const pts = face.corners.map((c) => [
+              wx + (c.pos[0] === 0 ? boxMinX : boxMaxX),
+              wy + (c.pos[1] === 0 ? 0 : boxMaxY),
+              wz + (c.pos[2] === 0 ? boxMinZ : boxMaxZ),
+            ]);
+            const sh = [face.shade, face.shade, face.shade, face.shade];
+            pushTiledQuad(targetBuf, pts[0], pts[1], pts[2], pts[3], 1, 1, face.dir, sh, rect, false, tint);
+          }
+        }
+      }
+    }
+
+    // Pass 2: AO-aware 2D Greedy Meshing for all full cubes (opaque, cutout leaves/glass, liquids)
+    const bufMap = { opaque, cutout, trans };
+    const mask = new Array(256);
+
+    const emitFaceRect = (face, slice, i, j, w, h, cell) => {
+      const targetBuf = bufMap[cell.kind];
+      const sh = [face.shade * cell.ao, face.shade * cell.ao, face.shade * cell.ao, face.shade * cell.ao];
+      const yTop = cell.topDrop > 0 ? 1 - cell.topDrop : 1;
+      let p0, p1, p2, p3, uSpan = w, vSpan = h;
+      switch (face.name) {
+        case 'top': {
+          const y = baseY + slice + yTop;
+          const x0 = baseX + i, x1 = x0 + w, z0 = baseZ + j, z1 = z0 + h;
+          p0 = [x0, y, z1]; p1 = [x1, y, z1]; p2 = [x1, y, z0]; p3 = [x0, y, z0];
+          break;
+        }
+        case 'bottom': {
+          const y = baseY + slice;
+          const x0 = baseX + i, x1 = x0 + w, z0 = baseZ + j, z1 = z0 + h;
+          p0 = [x0, y, z0]; p1 = [x1, y, z0]; p2 = [x1, y, z1]; p3 = [x0, y, z1];
+          break;
+        }
+        case 'front': {
+          const z = baseZ + slice + 1;
+          const x0 = baseX + i, x1 = x0 + w, y0 = baseY + j, y1 = y0 + (h === 1 ? yTop : h);
+          p0 = [x0, y0, z]; p1 = [x1, y0, z]; p2 = [x1, y1, z]; p3 = [x0, y1, z];
+          break;
+        }
+        case 'back': {
+          const z = baseZ + slice;
+          const x0 = baseX + i, x1 = x0 + w, y0 = baseY + j, y1 = y0 + (h === 1 ? yTop : h);
+          p0 = [x1, y0, z]; p1 = [x0, y0, z]; p2 = [x0, y1, z]; p3 = [x1, y1, z];
+          break;
+        }
+        case 'right': {
+          const x = baseX + slice + 1;
+          const z0 = baseZ + i, z1 = z0 + w, y0 = baseY + j, y1 = y0 + (h === 1 ? yTop : h);
+          p0 = [x, y0, z1]; p1 = [x, y0, z0]; p2 = [x, y1, z0]; p3 = [x, y1, z1];
+          break;
+        }
+        default: { // left
+          const x = baseX + slice;
+          const z0 = baseZ + i, z1 = z0 + w, y0 = baseY + j, y1 = y0 + (h === 1 ? yTop : h);
+          p0 = [x, y0, z0]; p1 = [x, y0, z1]; p2 = [x, y1, z1]; p3 = [x, y1, z0];
+          break;
+        }
+      }
+      pushTiledQuad(targetBuf, p0, p1, p2, p3, uSpan, vSpan, face.dir, sh, cell.rect, false, cell.tint);
+    };
+
+    for (const face of FACES) {
+      const isY = face.dir[1] !== 0;
+      const isZ = face.dir[2] !== 0;
+
+      for (let slice = 0; slice < 16; slice++) {
+        mask.fill(null);
+        let anyInSlice = false;
+
+        for (let j = 0; j < 16; j++) {
+          for (let i = 0; i < 16; i++) {
+            const lx = isY ? i : isZ ? i : slice;
+            const ly = isY ? slice : j;
+            const lz = isY ? j : isZ ? slice : i;
+
+            const id = sec[(ly << 8) | (lz << 4) | lx];
+            if (id === 0) continue;
+            const def = getBlockDef(id);
+            if (def.cross) continue;
+            const nm = def.name || '';
+            if ((!def.opaque && (nm.endsWith('_slab') || nm.endsWith('_bed'))) ||
+                nm.endsWith('_carpet') || nm.endsWith('_pressure_plate') || nm === 'snow' ||
+                nm.endsWith('_fence') || nm.endsWith('_wall') || nm.endsWith('_post')) {
+              continue;
             }
 
+            const wx = baseX + lx;
+            const wy = baseY + ly;
+            const wz = baseZ + lz;
+            const isLiquid = Boolean(def.liquid);
+            const isLeaves = nm.endsWith('_leaves');
+            if (!isFaceVisible(id, def, isLiquid, isLeaves, wx, wy, wz, face)) continue;
+
+            const kind = (isLiquid || (def.transparent && !def.cutout))
+              ? 'trans'
+              : def.cutout
+                ? 'cutout'
+                : 'opaque';
             const tile = getFaceTileName(id, face.name);
-            const { u0, v0, u1, v1 } = getTileUVs(tile);
+            const rect = getTileAtlasRect(tile);
+            const tint = def.tint || 0;
             const topDrop = isLiquid && this.getBlock(wx, wy + 1, wz) !== id ? 0.14 : 0;
 
-            const verts = [];
-            const aoVals = [];
-            const shades = [];
-            for (const c of face.corners) {
-              const cxPos = c.pos[0] === 0 ? boxMinX : boxMaxX;
-              const cyPos = c.pos[1] === 0 ? 0 : (isLiquid ? 1 - topDrop : boxMaxY);
-              const czPos = c.pos[2] === 0 ? boxMinZ : boxMaxZ;
-              verts.push({
-                x: wx + cxPos,
-                y: wy + cyPos,
-                z: wz + czPos,
-                u: c.uv[0],
-                v: c.uv[1],
-              });
-              const ao = (isLiquid || isPartialShape || isLeaves) ? 1.0 : this.calcCornerAO(wx, wy, wz, face.dir, c.pos);
-              aoVals.push(ao);
-              shades.push(face.shade * ao);
+            // Compute exact 4-corner AO
+            let ao0 = 1.0, ao1 = 1.0, ao2 = 1.0, ao3 = 1.0;
+            if (!isLiquid && !isLeaves) {
+              ao0 = this.calcCornerAO(wx, wy, wz, face.dir, face.corners[0].pos);
+              ao1 = this.calcCornerAO(wx, wy, wz, face.dir, face.corners[1].pos);
+              ao2 = this.calcCornerAO(wx, wy, wz, face.dir, face.corners[2].pos);
+              ao3 = this.calcCornerAO(wx, wy, wz, face.dir, face.corners[3].pos);
             }
 
-            const flip = aoVals[0] + aoVals[2] < aoVals[1] + aoVals[3];
-            pushQuad(targetBuf, verts, u0, v0, u1, v1, face.dir, shades, flip, tint);
+            // Uniform AO faces go into the greedy merge mask; shaded corner faces emit directly for crisp AO
+            if (ao0 === ao1 && ao1 === ao2 && ao2 === ao3 && topDrop === 0) {
+              mask[j * 16 + i] = {
+                sig: `${kind}|${tile}|${tint}|${ao0}`,
+                kind,
+                rect,
+                tint,
+                ao: ao0,
+                topDrop: 0,
+              };
+              anyInSlice = true;
+            } else {
+              const targetBuf = bufMap[kind];
+              const pts = face.corners.map((c) => [
+                wx + c.pos[0],
+                wy + (c.pos[1] === 0 ? 0 : (isLiquid ? 1 - topDrop : 1)),
+                wz + c.pos[2],
+              ]);
+              const sh = [face.shade * ao0, face.shade * ao1, face.shade * ao2, face.shade * ao3];
+              const flip = ao0 + ao2 < ao1 + ao3;
+              pushTiledQuad(targetBuf, pts[0], pts[1], pts[2], pts[3], 1, 1, face.dir, sh, rect, flip, tint);
+            }
+          }
+        }
+
+        if (!anyInSlice) continue;
+
+        // Classic 2D greedy rectangle merge across the 16x16 slice
+        for (let j = 0; j < 16; j++) {
+          for (let i = 0; i < 16; ) {
+            const cell = mask[j * 16 + i];
+            if (!cell) { i++; continue; }
+            let w = 1;
+            while (i + w < 16 && mask[j * 16 + i + w]?.sig === cell.sig) w++;
+            let h = 1;
+            outer: while (j + h < 16) {
+              for (let k = 0; k < w; k++) {
+                if (mask[(j + h) * 16 + i + k]?.sig !== cell.sig) break outer;
+              }
+              h++;
+            }
+            emitFaceRect(face, slice, i, j, w, h, cell);
+            for (let dj = 0; dj < h; dj++) {
+              for (let di = 0; di < w; di++) {
+                mask[(j + dj) * 16 + i + di] = null;
+              }
+            }
+            i += w;
           }
         }
       }
     }
 
     const built = [];
-    const makeMesh = (buf, mat, renderOrder = 0) => {
+    const makeMesh = (buf, mat, renderOrder = 0, withRect = true) => {
       if (buf.idx.length === 0) return;
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.pos, 3));
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(buf.norm, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uv, 2));
       geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.col, 3));
+      if (withRect) {
+        geo.setAttribute('aTileRect', new THREE.Float32BufferAttribute(buf.rect, 4));
+      }
       geo.setIndex(buf.idx);
       geo.computeBoundingSphere();
       const mesh = new THREE.Mesh(geo, mat);
@@ -469,10 +642,10 @@ export class VoxelWorld {
       built.push(mesh);
     };
 
-    makeMesh(opaque, this.opaqueMat, 0);
-    makeMesh(cutout, this.cutoutMat, 0);
-    makeMesh(cross, this.cutoutCrossMat, 1);
-    makeMesh(trans, this.transMat, 2);
+    makeMesh(opaque, this.opaqueMat, 0, true);
+    makeMesh(cutout, this.cutoutMat, 0, true);
+    makeMesh(cross, this.cutoutCrossMat, 1, false);
+    makeMesh(trans, this.transMat, 2, true);
 
     if (built.length > 0) {
       this.meshes.set(key, built);

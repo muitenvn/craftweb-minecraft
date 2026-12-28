@@ -643,6 +643,15 @@ export function getTileUVs(tileName) {
   return { u0, v0, u1, v1 };
 }
 
+export function getTileAtlasRect(tileName) {
+  const idx = tileIndexMap.get(tileName) ?? 3;
+  const col = idx % ATLAS_COLS;
+  const row = Math.floor(idx / ATLAS_COLS);
+  const du = 1 / ATLAS_COLS;
+  const dv = 1 / ATLAS_ROWS;
+  return { u0: col * du, v0: 1 - (row + 1) * dv, du, dv };
+}
+
 export function getFaceTileName(blockId, faceName) {
   const def = getBlockDef(blockId);
   const t = def.textures || {};
