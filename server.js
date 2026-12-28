@@ -216,10 +216,18 @@ wss.on('connection', (ws) => {
   });
 });
 
+process.on('unhandledRejection', (err) => {
+  console.error('[craftweb] Unhandled rejection:', err?.message || err);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[craftweb] Uncaught exception:', err?.message || err);
+});
+
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`\n  CraftWeb (Minecraft Web + Cracked Server Bridge)`);
+  console.log(`\n  CraftWeb (Minecraft Web + Dual-Auth Bridge)`);
   console.log(`  ➜  Local: http://localhost:${PORT}`);
   console.log(`  ➜  Bridge WebSocket: ws://localhost:${PORT}/ws`);
   console.log(`  ➜  Bridge HTTP Fallback: http://localhost:${PORT}/api/bridge/*`);
-  console.log(`  ➜  Auth mode: offline/crack only (online-mode=false servers)\n`);
+  console.log(`  ➜  Auth modes: offline/crack + microsoft (OAuth Device Code)\n`);
 });

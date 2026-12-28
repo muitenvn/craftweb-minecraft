@@ -1616,35 +1616,52 @@ async function startHttpBridgeFallback(connectPayload) {
   const base = getBridgeHttpBase();
   if (!base && IS_STATIC_PAGES_HOST) {
     showConnectingError(
-      'GitHub Pages chỉ chạy giao diện web tĩnh (Chơi đơn hoạt động ngay!). Để kết nối server Minecraft Java thật, hãy deploy backend Node.js của repo (Dockerfile / Render / Railway / Fly.io hoặc npm start trên máy) rồi dán URL Bridge Server vào ô cấu hình trong mục Chơi mạng.'
+      'Hãy nhập URL Bridge Server Node.js (mặc định: https://craftweb-minecraft.onrender.com) vào ô cấu hình trong mục Chơi mạng.'
     );
     return;
   }
   $('connecting-message').textContent = 'WebSocket bị chặn — đang tự chuyển sang cầu nối HTTP...';
-  try {
-    const res = await fetch(`${base}/api/bridge/open`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ connect: connectPayload }),
-    });
-    const ct = res.headers.get('content-type') || '';
-    if (!res.ok || !ct.includes('application/json')) {
-      throw new Error(`Proxy/máy chủ từ chối /api/bridge/open (HTTP ${res.status}).`);
-    }
-    const data = await res.json();
-    if (!data.ok || !data.sid) {
-      throw new Error(data.error || 'Không tạo được phiên cầu nối HTTP.');
-    }
 
-    state.bridgeMode = 'http';
-    state.httpSid = data.sid;
-    const sid = data.sid;
-    runHttpPollLoop(sid);
-  } catch (err) {
-    showConnectingError(
-      `Không thể kết nối cầu nối CraftWeb (cả WebSocket lẫn HTTP đều thất bại: ${err.message}). Hãy kiểm tra địa chỉ Bridge Server Node.js đang hoạt động.`
-    );
+  const maxAttempts = 4;
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetch(`${base}/api/bridge/open`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connect: connectPayload }),
+      });
+      const ct = res.headers.get('content-type') || '';
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxAttempts) {
+        $('connecting-message').textContent = `Bridge Server đang khởi động (HTTP ${res.status}), tự thử lại (${attempt}/${maxAttempts})...`;
+        await new Promise((r) => setTimeout(r, 1800 * attempt));
+        continue;
+      }
+      if (!res.ok || !ct.includes('application/json')) {
+        throw new Error(`Proxy/máy chủ từ chối /api/bridge/open (HTTP ${res.status}).`);
+      }
+      const data = await res.json();
+      if (!data.ok || !data.sid) {
+        throw new Error(data.error || 'Không tạo được phiên cầu nối HTTP.');
+      }
+
+      state.bridgeMode = 'http';
+      state.httpSid = data.sid;
+      const sid = data.sid;
+      runHttpPollLoop(sid);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxAttempts) {
+        $('connecting-message').textContent = `Đang chờ Bridge Server phản hồi, tự thử lại (${attempt}/${maxAttempts})...`;
+        await new Promise((r) => setTimeout(r, 1600 * attempt));
+      }
+    }
   }
+
+  showConnectingError(
+    `Không thể kết nối cầu nối CraftWeb (cả WebSocket lẫn HTTP đều thất bại: ${lastErr?.message || 'Lỗi mạng'}). Nếu Render vừa deploy hoặc đang thức dậy, hãy đợi ~10 giây rồi nhấn "Thử lại".`
+  );
 }
 
 async function runHttpPollLoop(sid) {
