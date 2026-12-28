@@ -89,7 +89,13 @@ export class VoxelWorld {
     this.scene.add(this.group);
 
     const atlas = createTextureAtlas();
+    // Solid terrain WITHOUT alphaTest enables GPU early-Z rejection (huge mobile FPS boost)
     this.opaqueMat = new THREE.MeshLambertMaterial({
+      map: atlas.texture,
+      vertexColors: true,
+      side: THREE.FrontSide,
+    });
+    this.cutoutMat = new THREE.MeshLambertMaterial({
       map: atlas.texture,
       vertexColors: true,
       alphaTest: 0.45,
@@ -304,6 +310,7 @@ export class VoxelWorld {
     if (!sec) return;
 
     const opaque = { pos: [], norm: [], uv: [], col: [], idx: [] };
+    const cutout = { pos: [], norm: [], uv: [], col: [], idx: [] };
     const cross = { pos: [], norm: [], uv: [], col: [], idx: [] };
     const trans = { pos: [], norm: [], uv: [], col: [], idx: [] };
 
@@ -369,11 +376,16 @@ export class VoxelWorld {
             continue;
           }
 
-          const targetBuf = (def.liquid || (def.transparent && !def.cutout)) ? trans : opaque;
+          const nm = def.name || '';
           const isLiquid = Boolean(def.liquid);
+          const isLeaves = nm.endsWith('_leaves');
+          const targetBuf = (isLiquid || (def.transparent && !def.cutout))
+            ? trans
+            : def.cutout
+              ? cutout
+              : opaque;
 
           // Determine authentic non-cube shape height/inset for slabs, carpets, fences, pressure plates, beds
-          const nm = def.name || '';
           const isSlab = !def.opaque && (nm.endsWith('_slab') || nm.endsWith('_bed'));
           const isCarpet = nm.endsWith('_carpet') || nm.endsWith('_pressure_plate') || nm === 'snow';
           const isFence = nm.endsWith('_fence') || nm.endsWith('_wall') || nm.endsWith('_post');
@@ -386,11 +398,27 @@ export class VoxelWorld {
 
           for (const face of FACES) {
             const [nx, ny, nz] = face.dir;
+            // Never draw bottom underside of world bedrock
+            if (ny === -1 && wy <= 0) continue;
             if (!isPartialShape) {
-              const neighborId = this.getBlock(wx + nx, wy + ny, wz + nz);
-              if (neighborId === id && (isLiquid || def.transparent)) continue;
+              const tx = wx + nx;
+              const ty = wy + ny;
+              const tz = wz + nz;
+              // Skip outer vertical underground walls facing completely unloaded chunk columns
+              if ((nx !== 0 || nz !== 0) && wy < 28) {
+                const ncx = Math.floor(tx / 16);
+                const ncz = Math.floor(tz / 16);
+                if (ncx !== sx || ncz !== sz) {
+                  if (!this.sections.has(sectionKey(ncx, sy, ncz))) {
+                    continue;
+                  }
+                }
+              }
+              const neighborId = this.getBlock(tx, ty, tz);
+              if (neighborId === id && (isLiquid || def.transparent || isLeaves)) continue;
               const neighborDef = getBlockDef(neighborId);
               if (neighborDef.opaque) continue;
+              if (isLeaves && neighborDef.name?.endsWith('_leaves')) continue;
             }
 
             const tile = getFaceTileName(id, face.name);
@@ -411,7 +439,7 @@ export class VoxelWorld {
                 u: c.uv[0],
                 v: c.uv[1],
               });
-              const ao = (isLiquid || isPartialShape) ? 1.0 : this.calcCornerAO(wx, wy, wz, face.dir, c.pos);
+              const ao = (isLiquid || isPartialShape || isLeaves) ? 1.0 : this.calcCornerAO(wx, wy, wz, face.dir, c.pos);
               aoVals.push(ao);
               shades.push(face.shade * ao);
             }
@@ -432,6 +460,7 @@ export class VoxelWorld {
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uv, 2));
       geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.col, 3));
       geo.setIndex(buf.idx);
+      geo.computeBoundingSphere();
       const mesh = new THREE.Mesh(geo, mat);
       mesh.renderOrder = renderOrder;
       mesh.userData.tris = buf.idx.length / 3;
@@ -441,6 +470,7 @@ export class VoxelWorld {
     };
 
     makeMesh(opaque, this.opaqueMat, 0);
+    makeMesh(cutout, this.cutoutMat, 0);
     makeMesh(cross, this.cutoutCrossMat, 1);
     makeMesh(trans, this.transMat, 2);
 

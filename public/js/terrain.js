@@ -86,10 +86,10 @@ export function generateSingleplayerChunk(world, cx, cz, seed = 2026) {
         } else if (y >= height - 3) {
           world.setBlockRaw(wx, y, wz, isDesert || isBeach ? 6 : 2); // sand or dirt
         } else {
-          // 3D cave carving beneath surface
-          const inCave = y > 2 && y < height - 4 && (
-            Math.abs(fbm2D(wx / 14 + y * 0.13, wz / 14 - y * 0.11, seed + 411, 2) - 0.5) < 0.055 &&
-            fbm2D(wx / 22, wz / 22 + y * 0.2, seed + 433, 2) > 0.48
+          // Smooth 3D cave tunnels beneath surface (low vertical freq avoids noisy 1-block shards)
+          const inCave = y > 2 && y < height - 5 && (
+            Math.abs(fbm2D(wx / 22 + y * 0.045, wz / 22 - y * 0.04, seed + 411, 2) - 0.5) < 0.032 &&
+            fbm2D(wx / 32, wz / 32 + y * 0.055, seed + 433, 2) > 0.54
           );
           if (inCave) {
             world.setBlockRaw(wx, y, wz, y <= 4 ? 17 : 0); // lava near bedrock or air cave!

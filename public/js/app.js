@@ -134,7 +134,8 @@ const state = {
   pointerLocked: false,
   dragLooking: false,
   lastPointer: { x: 0, y: 0 },
-  renderRadius: 4,
+  gfxQuality: localStorage.getItem('craftweb_gfx') || (isTouchDevice ? 'fast' : 'balanced'),
+  renderRadius: isTouchDevice ? 3 : 4,
   timeOfDay: 6000, // 0..24000 (6000 = noon)
   health: 20,
   food: 20,
@@ -204,8 +205,16 @@ let savedServers = loadServers();
 
 // Three.js Setup
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
+function applyGfxQuality(mode = state.gfxQuality) {
+  state.gfxQuality = mode === 'fancy' ? 'fancy' : mode === 'fast' ? 'fast' : 'balanced';
+  localStorage.setItem('craftweb_gfx', state.gfxQuality);
+  const maxDpr = state.gfxQuality === 'fast' ? 1.0 : state.gfxQuality === 'fancy' ? 2.0 : 1.35;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  const sel = $('setting-gfx');
+  if (sel) sel.value = state.gfxQuality;
+}
+applyGfxQuality(state.gfxQuality);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
@@ -2744,8 +2753,13 @@ $('setting-radius').addEventListener('input', (e) => {
     bridgeSend({ type: 'set_radius', radius: state.renderRadius });
   }
 });
+$('setting-radius').value = String(state.renderRadius);
 $('setting-sens').addEventListener('input', (e) => {
   player.sensitivity = Number(e.target.value) / 10000;
+});
+$('setting-gfx')?.addEventListener('change', (e) => {
+  applyGfxQuality(e.target.value);
+  showToast(`Đồ họa: ${e.target.value === 'fast' ? 'Mượt (FPS)' : e.target.value === 'fancy' ? 'Đẹp' : 'Cân bằng'}`);
 });
 
 document.querySelectorAll('.chat-chip').forEach((btn) => {
@@ -3329,7 +3343,7 @@ function animate(now) {
   lastTime = now;
 
   // Rebuild dirty voxel sections incrementally
-  world.rebuildDirty(state.mode === 'multiplayer' ? 6 : 10, camera.position);
+  world.rebuildDirty(isTouchDevice ? 4 : (state.mode === 'multiplayer' ? 6 : 8), camera.position);
   particles.update(dt);
   entities.update(dt);
 
